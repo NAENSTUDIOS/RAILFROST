@@ -1,0 +1,46 @@
+name: RAILFROST CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  backend-contracts:
+    name: Backend Python 3.12 Contracts & Fixtures
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run Phase 1 offline validation (stdlib)
+        run: python scripts/validate_phase1.py
+
+  frontend-scaffold-check:
+    name: Frontend TypeScript Contract Check (After Dependencies Approved)
+    runs-on: ubuntu-latest
+    if: ${{ false }} # Enable once frontend dependencies and lockfile are approved in Phase D.
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Typecheck, test, and build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm run test
+          npm run build

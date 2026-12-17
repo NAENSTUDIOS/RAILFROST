@@ -1,0 +1,19 @@
+{
+  "data_mode": "DEMO_DATA",
+  "dataset_version": "demo-corridor-v1",
+  "schema_version": "2.0.0",
+  "source_id": "demo-corridor-v1-metadata",
+  "source_timestamp": "2026-12-17T03:00:00Z",
+  "corridor_id": "DEMO-FOG-CORRIDOR-1",
+  "required_objects": [
+    "stations.json",
+    "services.json",
+    "station_graphs.json",
+    "baseline_counts.json",
+    "dataset_metadata.json"
+  ],
+  "limitations": [
+    "Synthetic demonstration dataset metadata only; never live NTES/CRIS data.",
+    "Must be uploaded explicitly to the private S3 fixtures bucket under prefix demo-corridor-v1/ during approved deployment."
+  ]
+}

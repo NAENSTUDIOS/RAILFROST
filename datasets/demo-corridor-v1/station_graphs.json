@@ -1,0 +1,261 @@
+{
+  "data_mode": "DEMO_DATA",
+  "dataset_version": "demo-corridor-v1",
+  "schema_version": "2.0.0",
+  "source_id": "demo-corridor-v1-station-graphs",
+  "source_timestamp": "2026-12-17T03:00:00Z",
+  "limitations": [
+    "Synthetic station graph fixtures for accessibility-aware routing tests only.",
+    "Facilities with UNKNOWN availability or staffing status must never be assumed operational."
+  ],
+  "station_graphs": [
+    {
+      "station_id": "DEMO-STN-03",
+      "graph_version": "2.0.0",
+      "nodes": [
+        {
+          "node_id": "NODE-ENTRANCE-MAIN",
+          "node_type": "entrance",
+          "label": "Main Forecourt Entrance",
+          "zone_id": "ZONE-CONCOURSE",
+          "staffing_status": "UNKNOWN"
+        },
+        {
+          "node_id": "NODE-CONCOURSE",
+          "node_type": "concourse",
+          "label": "Central Concourse",
+          "zone_id": "ZONE-CONCOURSE",
+          "staffing_status": "UNKNOWN"
+        },
+        {
+          "node_id": "NODE-STAIRS-PF1",
+          "node_type": "stairs",
+          "label": "Overbridge Stairs to Platform 1",
+          "zone_id": "ZONE-CONCOURSE",
+          "staffing_status": "UNKNOWN"
+        },
+        {
+          "node_id": "NODE-RAMP-PF1",
+          "node_type": "ramp",
+          "label": "Step-Free Ramp to Platform 1",
+          "zone_id": "ZONE-CONCOURSE",
+          "staffing_status": "UNKNOWN"
+        },
+        {
+          "node_id": "NODE-PF-1",
+          "node_type": "platform",
+          "label": "Platform 1",
+          "zone_id": "ZONE-PF-1",
+          "staffing_status": "UNKNOWN"
+        },
+        {
+          "node_id": "NODE-LIFT-PF2",
+          "node_type": "lift",
+          "label": "Platform 2 Lift (Status Unknown)",
+          "zone_id": "ZONE-CONCOURSE",
+          "staffing_status": "UNKNOWN"
+        },
+        {
+          "node_id": "NODE-STAIRS-PF2",
+          "node_type": "stairs",
+          "label": "Overbridge Stairs to Platform 2",
+          "zone_id": "ZONE-CONCOURSE",
+          "staffing_status": "UNKNOWN"
+        },
+        {
+          "node_id": "NODE-PF-2",
+          "node_type": "platform",
+          "label": "Platform 2",
+          "zone_id": "ZONE-PF-2",
+          "staffing_status": "UNKNOWN"
+        },
+        {
+          "node_id": "NODE-WAITING-ANNEX",
+          "node_type": "waiting_zone",
+          "label": "Waiting Annex",
+          "zone_id": "ZONE-WAITING-ANNEX",
+          "staffing_status": "UNKNOWN"
+        },
+        {
+          "node_id": "NODE-HELP-POINT",
+          "node_type": "help_point",
+          "label": "Concourse Help Point",
+          "zone_id": "ZONE-CONCOURSE",
+          "staffing_status": "UNKNOWN"
+        },
+        {
+          "node_id": "NODE-TOILET",
+          "node_type": "toilet",
+          "label": "Concourse Restroom",
+          "zone_id": "ZONE-CONCOURSE",
+          "staffing_status": "UNKNOWN"
+        },
+        {
+          "node_id": "NODE-DETACHED-GATE",
+          "node_type": "entrance",
+          "label": "Detached North Gate (Unlinked)",
+          "zone_id": "ZONE-CONCOURSE",
+          "staffing_status": "UNKNOWN"
+        }
+      ],
+      "edges": [
+        {
+          "edge_id": "EDGE-ENT-CON",
+          "from_node": "NODE-ENTRANCE-MAIN",
+          "to_node": "NODE-CONCOURSE",
+          "bidirectional": true,
+          "distance_meters": 45,
+          "walk_minutes": 1.0,
+          "step_free": true,
+          "availability_status": "AVAILABLE",
+          "source_id": "demo-corridor-v1-station-graphs",
+          "source_timestamp": "2026-12-17T03:00:00Z",
+          "limitations": ["Synthetic distance and walk time."]
+        },
+        {
+          "edge_id": "EDGE-CON-STAIRS-PF1",
+          "from_node": "NODE-CONCOURSE",
+          "to_node": "NODE-STAIRS-PF1",
+          "bidirectional": true,
+          "distance_meters": 30,
+          "walk_minutes": 1.0,
+          "step_free": false,
+          "availability_status": "AVAILABLE",
+          "source_id": "demo-corridor-v1-station-graphs",
+          "source_timestamp": "2026-12-17T03:00:00Z",
+          "limitations": ["Stairs segment; excluded for step-free routing."]
+        },
+        {
+          "edge_id": "EDGE-STAIRS-PF1",
+          "from_node": "NODE-STAIRS-PF1",
+          "to_node": "NODE-PF-1",
+          "bidirectional": true,
+          "distance_meters": 25,
+          "walk_minutes": 1.0,
+          "step_free": false,
+          "availability_status": "AVAILABLE",
+          "source_id": "demo-corridor-v1-station-graphs",
+          "source_timestamp": "2026-12-17T03:00:00Z",
+          "limitations": ["Stairs segment; excluded for step-free routing."]
+        },
+        {
+          "edge_id": "EDGE-CON-RAMP-PF1",
+          "from_node": "NODE-CONCOURSE",
+          "to_node": "NODE-RAMP-PF1",
+          "bidirectional": true,
+          "distance_meters": 70,
+          "walk_minutes": 2.0,
+          "step_free": true,
+          "availability_status": "AVAILABLE",
+          "source_id": "demo-corridor-v1-station-graphs",
+          "source_timestamp": "2026-12-17T03:00:00Z",
+          "limitations": ["Synthetic step-free ramp timing."]
+        },
+        {
+          "edge_id": "EDGE-RAMP-PF1",
+          "from_node": "NODE-RAMP-PF1",
+          "to_node": "NODE-PF-1",
+          "bidirectional": true,
+          "distance_meters": 65,
+          "walk_minutes": 2.0,
+          "step_free": true,
+          "availability_status": "AVAILABLE",
+          "source_id": "demo-corridor-v1-station-graphs",
+          "source_timestamp": "2026-12-17T03:00:00Z",
+          "limitations": ["Synthetic step-free ramp timing."]
+        },
+        {
+          "edge_id": "EDGE-CON-LIFT-PF2",
+          "from_node": "NODE-CONCOURSE",
+          "to_node": "NODE-LIFT-PF2",
+          "bidirectional": true,
+          "distance_meters": 40,
+          "walk_minutes": 1.5,
+          "step_free": true,
+          "availability_status": "UNKNOWN",
+          "source_id": "UNKNOWN",
+          "source_timestamp": null,
+          "limitations": ["Lift operational status is UNKNOWN; must be excluded from step-free routes."]
+        },
+        {
+          "edge_id": "EDGE-LIFT-PF2",
+          "from_node": "NODE-LIFT-PF2",
+          "to_node": "NODE-PF-2",
+          "bidirectional": true,
+          "distance_meters": 20,
+          "walk_minutes": 1.0,
+          "step_free": true,
+          "availability_status": "UNKNOWN",
+          "source_id": "UNKNOWN",
+          "source_timestamp": null,
+          "limitations": ["Lift operational status is UNKNOWN; must be excluded from step-free routes."]
+        },
+        {
+          "edge_id": "EDGE-CON-STAIRS-PF2",
+          "from_node": "NODE-CONCOURSE",
+          "to_node": "NODE-STAIRS-PF2",
+          "bidirectional": true,
+          "distance_meters": 35,
+          "walk_minutes": 1.0,
+          "step_free": false,
+          "availability_status": "AVAILABLE",
+          "source_id": "demo-corridor-v1-station-graphs",
+          "source_timestamp": "2026-12-17T03:00:00Z",
+          "limitations": ["Stairs segment; excluded for step-free routing."]
+        },
+        {
+          "edge_id": "EDGE-STAIRS-PF2",
+          "from_node": "NODE-STAIRS-PF2",
+          "to_node": "NODE-PF-2",
+          "bidirectional": true,
+          "distance_meters": 25,
+          "walk_minutes": 1.0,
+          "step_free": false,
+          "availability_status": "AVAILABLE",
+          "source_id": "demo-corridor-v1-station-graphs",
+          "source_timestamp": "2026-12-17T03:00:00Z",
+          "limitations": ["Stairs segment; excluded for step-free routing."]
+        },
+        {
+          "edge_id": "EDGE-CON-WAIT",
+          "from_node": "NODE-CONCOURSE",
+          "to_node": "NODE-WAITING-ANNEX",
+          "bidirectional": true,
+          "distance_meters": 50,
+          "walk_minutes": 1.5,
+          "step_free": true,
+          "availability_status": "AVAILABLE",
+          "source_id": "demo-corridor-v1-station-graphs",
+          "source_timestamp": "2026-12-17T03:00:00Z",
+          "limitations": ["Zone capacity of waiting annex is UNKNOWN."]
+        },
+        {
+          "edge_id": "EDGE-CON-HELP",
+          "from_node": "NODE-CONCOURSE",
+          "to_node": "NODE-HELP-POINT",
+          "bidirectional": true,
+          "distance_meters": 20,
+          "walk_minutes": 0.5,
+          "step_free": true,
+          "availability_status": "AVAILABLE",
+          "source_id": "demo-corridor-v1-station-graphs",
+          "source_timestamp": "2026-12-17T03:00:00Z",
+          "limitations": ["Help point staffing status is UNKNOWN."]
+        },
+        {
+          "edge_id": "EDGE-CON-TOILET",
+          "from_node": "NODE-CONCOURSE",
+          "to_node": "NODE-TOILET",
+          "bidirectional": true,
+          "distance_meters": 35,
+          "walk_minutes": 1.0,
+          "step_free": true,
+          "availability_status": "UNKNOWN",
+          "source_id": "UNKNOWN",
+          "source_timestamp": null,
+          "limitations": ["Restroom open/accessible state is UNKNOWN."]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,94 @@
+{
+  "data_mode": "DEMO_DATA",
+  "dataset_version": "demo-corridor-v1",
+  "schema_version": "2.0.0",
+  "source_id": "demo-corridor-v1-services",
+  "source_timestamp": "2026-12-17T03:00:00Z",
+  "corridor_id": "DEMO-FOG-CORRIDOR-1",
+  "limitations": [
+    "Synthetic demonstration service schedules only; never a live NTES/CRIS timetable.",
+    "Propagation defaults are prototype parameters and must not be presented as statistical confidence intervals."
+  ],
+  "propagation_defaults": {
+    "propagation_factor": 0.85,
+    "recovery_allowance_minutes": 4,
+    "hard_delay_cap_minutes": 240
+  },
+  "services": [
+    {
+      "service_id": "DEMO-SVC-101",
+      "service_label": "Morning Fog Trunk Express (Synthetic)",
+      "role": "PRIMARY_TRUNK",
+      "legs": [
+        {
+          "leg_index": 0,
+          "from_station_id": "DEMO-STN-01",
+          "to_station_id": "DEMO-STN-02",
+          "scheduled_departure_utc": "2026-12-17T05:00:00Z",
+          "scheduled_arrival_utc": "2026-12-17T05:55:00Z",
+          "scheduled_dwell_minutes": 5,
+          "minimum_turnaround_minutes": 10
+        },
+        {
+          "leg_index": 1,
+          "from_station_id": "DEMO-STN-02",
+          "to_station_id": "DEMO-STN-03",
+          "scheduled_departure_utc": "2026-12-17T06:00:00Z",
+          "scheduled_arrival_utc": "2026-12-17T07:05:00Z",
+          "scheduled_dwell_minutes": 8,
+          "minimum_turnaround_minutes": 10
+        },
+        {
+          "leg_index": 2,
+          "from_station_id": "DEMO-STN-03",
+          "to_station_id": "DEMO-STN-04",
+          "scheduled_departure_utc": "2026-12-17T07:13:00Z",
+          "scheduled_arrival_utc": "2026-12-17T08:15:00Z",
+          "scheduled_dwell_minutes": 0,
+          "minimum_turnaround_minutes": 15
+        }
+      ]
+    },
+    {
+      "service_id": "DEMO-SVC-201",
+      "service_label": "Interchange Connecting Shuttle (Synthetic)",
+      "role": "CONNECTING_SERVICE",
+      "legs": [
+        {
+          "leg_index": 0,
+          "from_station_id": "DEMO-STN-03",
+          "to_station_id": "DEMO-STN-04",
+          "scheduled_departure_utc": "2026-12-17T07:40:00Z",
+          "scheduled_arrival_utc": "2026-12-17T08:35:00Z",
+          "scheduled_dwell_minutes": 0,
+          "minimum_turnaround_minutes": 15
+        }
+      ]
+    },
+    {
+      "service_id": "DEMO-SVC-901",
+      "service_label": "Disconnected Branch Local (Synthetic)",
+      "role": "DISCONNECTED_BRANCH",
+      "legs": [
+        {
+          "leg_index": 0,
+          "from_station_id": "DEMO-STN-05",
+          "to_station_id": "DEMO-STN-06",
+          "scheduled_departure_utc": "2026-12-17T06:30:00Z",
+          "scheduled_arrival_utc": "2026-12-17T07:15:00Z",
+          "scheduled_dwell_minutes": 0,
+          "minimum_turnaround_minutes": 10
+        }
+      ]
+    }
+  ],
+  "default_transfer_policy": {
+    "from_service_id": "DEMO-SVC-101",
+    "to_service_id": "DEMO-SVC-201",
+    "transfer_station_id": "DEMO-STN-03",
+    "connecting_departure_utc": "2026-12-17T07:40:00Z",
+    "minimum_transfer_minutes": 15,
+    "source_id": "demo-corridor-v1-services",
+    "source_timestamp": "2026-12-17T03:00:00Z"
+  }
+}

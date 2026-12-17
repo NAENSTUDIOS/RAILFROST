@@ -1,0 +1,5 @@
+# Pinned pure-Python AWS Lambda runtime package dependencies for `sam build`.
+# boto3/botocore are provided natively by the AWS Lambda Python 3.12 runtime.
+aws-lambda-powertools==3.42.1
+jmespath==1.1.0
+typing-extensions==4.16.0
