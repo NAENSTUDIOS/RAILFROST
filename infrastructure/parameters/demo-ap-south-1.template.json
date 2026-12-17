@@ -1,0 +1,14 @@
+{
+  "Parameters": {
+    "EnvironmentName": "demo",
+    "EngineBundleVersion": "2.0.0",
+    "DatasetVersion": "demo-corridor-v1",
+    "EnableSnsDispatch": "false",
+    "LogRetentionDays": "7",
+    "EphemeralTtlDays": "7",
+    "AllowedCorsOrigins": "https://<REPLACE_WITH_AMPLIFY_APP_ORIGIN>,http://localhost:5173"
+  },
+  "Region": "ap-south-1",
+  "DeploymentAuthorized": false,
+  "Notes": "Template with placeholder Amplify HTTPS origin. Never place AWS credentials, account IDs, or Cognito client secrets here."
+}

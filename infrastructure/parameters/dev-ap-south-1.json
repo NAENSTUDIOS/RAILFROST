@@ -1,0 +1,13 @@
+{
+  "Parameters": {
+    "EnvironmentName": "dev",
+    "EngineBundleVersion": "2.0.0",
+    "DatasetVersion": "demo-corridor-v1",
+    "EnableSnsDispatch": "false",
+    "LogRetentionDays": "7",
+    "EphemeralTtlDays": "7",
+    "AllowedCorsOrigins": "http://localhost:5173"
+  },
+  "Region": "ap-south-1",
+  "DeploymentAuthorized": false
+}

@@ -1,0 +1,543 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  RAILFROST v2.0 serverless architecture definition (ap-south-1).
+  Phase 3A backend infrastructure definition: NOT DEPLOYED. Deployment requires explicit founder IAM and cost approval.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - demo
+    Description: Non-production deployment target label.
+  EngineBundleVersion:
+    Type: String
+    Default: 2.0.0
+    AllowedPattern: ^2\.0\.0$
+    Description: Locked engine bundle version.
+  DatasetVersion:
+    Type: String
+    Default: demo-corridor-v1
+    Description: Locked dataset fixture prefix/version.
+  EnableSnsDispatch:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'false'
+      - 'true'
+    Description: Optional operator alert SNS topic toggle (disabled until cost review).
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    AllowedValues:
+      - 7
+    Description: Locked 7-day CloudWatch log retention.
+  EphemeralTtlDays:
+    Type: Number
+    Default: 7
+    AllowedValues:
+      - 7
+    Description: Locked 7-day DynamoDB TTL window (asynchronous deletion).
+  AllowedCorsOrigins:
+    Type: CommaDelimitedList
+    Default: http://localhost:5173
+    Description: Restrictive CORS origins permitted for API Gateway HTTP API calls.
+
+Conditions:
+  IsSnsDispatchEnabled: !Equals [!Ref EnableSnsDispatch, 'true']
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - arm64
+    Timeout: 20
+    MemorySize: 256
+    Environment:
+      Variables:
+        POWERTOOLS_SERVICE_NAME: railfrost
+        POWERTOOLS_LOG_LEVEL: INFO
+        RAILFROST_DATASET_VERSION: !Ref DatasetVersion
+        RAILFROST_ENGINE_BUNDLE_VERSION: !Ref EngineBundleVersion
+        ENGINE_BUNDLE_VERSION: !Ref EngineBundleVersion
+        DATASET_VERSION: !Ref DatasetVersion
+        EPHEMERAL_TTL_DAYS: !Ref EphemeralTtlDays
+        SNS_ENABLED: !Ref EnableSnsDispatch
+
+Resources:
+  RailfrostTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub railfrost-${EnvironmentName}-state
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  RailfrostFixturesBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub railfrost-${EnvironmentName}-${AWS::AccountId}-fixtures
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  RailfrostFixturesBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref RailfrostFixturesBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnforceTlsOnly
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt RailfrostFixturesBucket.Arn
+              - !Sub ${RailfrostFixturesBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  ScenarioBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub railfrost-${EnvironmentName}-scenarios
+
+  ScenarioProcessingDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub railfrost-${EnvironmentName}-scenario-dlq
+      MessageRetentionPeriod: 604800
+      SqsManagedSseEnabled: true
+
+  ScenarioProcessingQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub railfrost-${EnvironmentName}-scenario-queue
+      VisibilityTimeout: 120
+      MessageRetentionPeriod: 604800
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ScenarioProcessingDLQ.Arn
+        maxReceiveCount: 3
+
+  ScenarioProcessingQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref ScenarioProcessingQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowEventBridgeScenarioRequestedSend
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt ScenarioProcessingQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt ScenarioRequestedRule.Arn
+
+  ScenarioRequestedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub railfrost-${EnvironmentName}-scenario-requested
+      EventBusName: !Ref ScenarioBus
+      EventPattern:
+        source:
+          - railfrost.command
+        detail-type:
+          - ScenarioRequested
+      Targets:
+        - Id: ScenarioProcessingSqsTarget
+          Arn: !GetAtt ScenarioProcessingQueue.Arn
+
+  OperatorUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub railfrost-${EnvironmentName}-operators
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      AutoVerifiedAttributes:
+        - email
+
+  OperatorUserPoolGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: operator
+      UserPoolId: !Ref OperatorUserPool
+      Description: Authorized operations/support users for RAILFROST operator routes.
+
+  OperatorUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub railfrost-${EnvironmentName}-operator-client
+      UserPoolId: !Ref OperatorUserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  HttpApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/apigateway/railfrost-${EnvironmentName}-httpapi
+      RetentionInDays: !Ref LogRetentionDays
+
+  RailfrostHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: '$default'
+      CorsConfiguration:
+        AllowOrigins: !Ref AllowedCorsOrigins
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+          - Idempotency-Key
+        MaxAge: 300
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      AccessLogSettings:
+        DestinationArn: !GetAtt HttpApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","routeKey":"$context.routeKey","status":$context.status,"latencyMs":$context.responseLatency,"ip":"$context.identity.sourceIp"}'
+      Auth:
+        Authorizers:
+          OperatorJwtAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${OperatorUserPool}
+              audience:
+                - !Ref OperatorUserPoolClient
+
+  CommandExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub railfrost-${EnvironmentName}-command-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RailfrostCommandLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: CommandCloudWatchLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/railfrost-${EnvironmentName}-command:*
+              - Sid: DynamoCommandAccess
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                Resource: !GetAtt RailfrostTable.Arn
+              - Sid: EventBridgeScenarioPut
+                Effect: Allow
+                Action:
+                  - events:PutEvents
+                Resource: !GetAtt ScenarioBus.Arn
+              - Sid: S3VersionedFixtureReadApi
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: !Sub ${RailfrostFixturesBucket.Arn}/${DatasetVersion}/*
+              - Sid: SqsDlqAttributeRead
+                Effect: Allow
+                Action:
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt ScenarioProcessingDLQ.Arn
+
+  WorkerExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub railfrost-${EnvironmentName}-worker-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RailfrostWorkerLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WorkerCloudWatchLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/railfrost-${EnvironmentName}-worker:*
+              - Sid: SqsWorkerConsume
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:ChangeMessageVisibility
+                  - sqs:GetQueueAttributes
+                Resource:
+                  - !GetAtt ScenarioProcessingQueue.Arn
+                  - !GetAtt ScenarioProcessingDLQ.Arn
+              - Sid: DynamoWorkerStateAndIdempotency
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                Resource: !GetAtt RailfrostTable.Arn
+              - Sid: S3VersionedFixtureRead
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: !Sub ${RailfrostFixturesBucket.Arn}/${DatasetVersion}/*
+              - !If
+                - IsSnsDispatchEnabled
+                - Sid: OptionalOperatorSnsPublish
+                  Effect: Allow
+                  Action:
+                    - sns:Publish
+                  Resource: !Ref OperatorAlertTopic
+                - !Ref AWS::NoValue
+
+  CommandFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/railfrost-${EnvironmentName}-command
+      RetentionInDays: !Ref LogRetentionDays
+
+  WorkerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/railfrost-${EnvironmentName}-worker
+      RetentionInDays: !Ref LogRetentionDays
+
+  OperatorAlertTopic:
+    Type: AWS::SNS::Topic
+    Condition: IsSnsDispatchEnabled
+    Properties:
+      TopicName: !Sub railfrost-${EnvironmentName}-operator-alerts
+
+  CommandFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: CommandFunctionLogGroup
+    Properties:
+      FunctionName: !Sub railfrost-${EnvironmentName}-command
+      CodeUri: ../backend/src
+      Handler: railfrost.api.lambda_handler.lambda_handler
+      Role: !GetAtt CommandExecutionRole.Arn
+      Environment:
+        Variables:
+          RAILFROST_TABLE_NAME: !Ref RailfrostTable
+          RAILFROST_EVENT_BUS_NAME: !Ref ScenarioBus
+          RAILFROST_FIXTURES_BUCKET: !Ref RailfrostFixturesBucket
+          RAILFROST_DLQ_URL: !Ref ScenarioProcessingDLQ
+      Events:
+        PostScenario:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/scenarios
+            Method: POST
+        GetScenario:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/scenarios/{scenarioId}
+            Method: GET
+        GetCorridor:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/corridors/{corridorId}
+            Method: GET
+        GetStationZones:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/stations/{stationId}/zones
+            Method: GET
+        GetOperatorOverview:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/operator/overview
+            Method: GET
+            Auth:
+              Authorizer: OperatorJwtAuthorizer
+        AcknowledgeScenario:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/operator/scenarios/{id}/acknowledge
+            Method: POST
+            Auth:
+              Authorizer: OperatorJwtAuthorizer
+
+  WorkerFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: WorkerFunctionLogGroup
+    Properties:
+      FunctionName: !Sub railfrost-${EnvironmentName}-worker
+      CodeUri: ../backend/src
+      Handler: railfrost.events.worker_handler.lambda_handler
+      Role: !GetAtt WorkerExecutionRole.Arn
+      Environment:
+        Variables:
+          RAILFROST_TABLE_NAME: !Ref RailfrostTable
+          RAILFROST_FIXTURES_BUCKET: !Ref RailfrostFixturesBucket
+          RAILFROST_SQS_MAX_RECEIVE_COUNT: '3'
+          RAILFROST_DLQ_ARN: !GetAtt ScenarioProcessingDLQ.Arn
+          OPERATOR_SNS_TOPIC_ARN: !If
+            - IsSnsDispatchEnabled
+            - !Ref OperatorAlertTopic
+            - ''
+      Events:
+        ScenarioQueueTrigger:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt ScenarioProcessingQueue.Arn
+            BatchSize: 5
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+        ScenarioDlqTrigger:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt ScenarioProcessingDLQ.Arn
+            BatchSize: 5
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+  DlqVisibleMessagesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub railfrost-${EnvironmentName}-dlq-nonempty
+      AlarmDescription: Alerts when any scenario message enters the RAILFROST SQS DLQ.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt ScenarioProcessingDLQ.QueueName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  CommandFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub railfrost-${EnvironmentName}-command-errors
+      AlarmDescription: Alerts when the Command Lambda emits runtime errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CommandFunction
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  WorkerFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub railfrost-${EnvironmentName}-worker-errors
+      AlarmDescription: Alerts when the Worker Lambda emits unhandled invocation errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref WorkerFunction
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  ScenarioDlqExhaustedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub railfrost-${EnvironmentName}-dlq-exhausted
+      AlarmDescription: Alerts when Worker Lambda observes and archives an exhausted message from the SQS DLQ.
+      Namespace: RAILFROST
+      MetricName: ScenarioDlqExhausted
+      Dimensions:
+        - Name: service
+          Value: railfrost-worker
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  PlannedHttpApiEndpoint:
+    Description: API Gateway HTTP API base URL (routes include /v1 prefix; created only after approved deployment).
+    Value: !Sub https://${RailfrostHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  PlannedTableName:
+    Description: Single-table DynamoDB state and idempotency table name.
+    Value: !Ref RailfrostTable
+  PlannedEventBusName:
+    Description: Custom EventBridge bus name.
+    Value: !Ref ScenarioBus
+  PlannedFixturesBucketName:
+    Description: Private versioned S3 fixtures bucket name.
+    Value: !Ref RailfrostFixturesBucket
+  PlannedQueueUrl:
+    Description: SQS processing queue URL.
+    Value: !Ref ScenarioProcessingQueue
+  PlannedDlqUrl:
+    Description: SQS Dead-Letter Queue URL.
+    Value: !Ref ScenarioProcessingDLQ
+  PlannedUserPoolId:
+    Description: Cognito User Pool ID for operator authentication.
+    Value: !Ref OperatorUserPool
+  PlannedUserPoolClientId:
+    Description: Cognito User Pool App Client ID (no client secret).
+    Value: !Ref OperatorUserPoolClient
