@@ -1,0 +1,477 @@
+/**
+ * Shared TypeScript contracts mirroring backend Phase 3A HTTP API Gateway v2,
+ * Command Lambda, Worker Lambda, ScenarioContext, EngineResult, and
+ * ProvenanceEnvelope schemas (schema_version = "2.0.0").
+ */
+
+export const ENGINE_BUNDLE_VERSION = "2.0.0" as const;
+export const DATASET_VERSION = "demo-corridor-v1" as const;
+
+export type DataMode = "SIMULATED" | "ESTIMATED_SIMULATION" | "DEMO_DATA";
+export type FreshnessStatus = "FRESH" | "STALE" | "UNKNOWN";
+
+export type EngineName =
+  | "FOGCAST"
+  | "FOGBRIDGE"
+  | "PLATFORMFLOW"
+  | "JOURNEYGUARD"
+  | "ALERT_GATE";
+
+export type EngineStatus =
+  | "OK"
+  | "UNKNOWN"
+  | "PASSENGER_INFO"
+  | "REVIEW_REQUIRED"
+  | "SUPPRESS"
+  | "ERROR";
+
+export type DisruptionSeverity = "LOW" | "MODERATE" | "HIGH" | "SEVERE";
+
+export type ScenarioLifecycleState =
+  | "ACCEPTED"
+  | "PROCESSING"
+  | "RETRY_PENDING"
+  | "COMPLETE"
+  | "FAILED";
+
+export type PipelineStageName =
+  | "COMMAND_ACCEPTED"
+  | "EVENTBRIDGE_PUBLISH_ACCEPTED"
+  | "EVENTBRIDGE_PUBLISH_FAILED"
+  | "SQS_MESSAGE_RECEIVED"
+  | "WORKER_STARTED"
+  | "RETRY_PENDING"
+  | "ENGINE_EXECUTION_COMPLETED"
+  | "RESULTS_PERSISTED"
+  | "SCENARIO_COMPLETED"
+  | "SCENARIO_FAILED"
+  | "SQS_DLQ_ARCHIVED"
+  | "OPERATOR_RECOVERY_REQUESTED";
+
+export type TransferRiskBand = "SAFE" | "TIGHT" | "AT_RISK" | "UNKNOWN";
+export type PressureBand = "NORMAL" | "BUSY" | "HIGH" | "CRITICAL" | "UNKNOWN";
+export type AlertGateDecision =
+  | "PASSENGER_INFO"
+  | "REVIEW_REQUIRED"
+  | "SUPPRESS"
+  | "UNKNOWN";
+
+export type UnknownValue = "UNKNOWN";
+
+export interface ProvenanceEnvelope {
+  data_mode: DataMode;
+  dataset_version: string;
+  engine_bundle_version: string;
+  generated_at: string; // UTC ISO-8601
+  input_hash: string;
+  freshness_status: FreshnessStatus;
+  limitations: string[];
+}
+
+export interface OutputAttribution {
+  source_id: string;
+  source_timestamp: string | null;
+  schema_version: string;
+  engine_version: string;
+  rule_id: string;
+}
+
+export interface DisruptionSpec {
+  disruption_type: string;
+  severity: DisruptionSeverity;
+  seed_delay_minutes: number;
+  origin_station_id: string;
+  affected_service_id: string;
+}
+
+export interface PassengerRoutingPreferences {
+  step_free_required: boolean;
+  avoid_crowded_zones: boolean;
+}
+
+export interface PipelineTelemetryEntry {
+  stage: PipelineStageName | string;
+  timestamp: string;
+  status: string;
+  event_id?: string;
+  eventbridge_event_id?: string;
+  failure_reason_code?: string;
+  reason_code?: string;
+  attempt?: number;
+  max_receive_count?: number;
+  receive_count?: number;
+  duration_ms?: number;
+  alert_gate_decision?: string;
+  message_id?: string;
+}
+
+export interface OperatorAcknowledgementEntry {
+  action: "ACKNOWLEDGE" | "REPLAY_DUPLICATE_EVENT" | "REPROCESS_FAILED_SCENARIO" | string;
+  acknowledged: boolean;
+  acknowledged_at: string;
+  acknowledged_by_role: string;
+  note: string;
+  replayed_event_id?: string;
+  recovery_event_id?: string;
+  eventbridge_event_id?: string;
+}
+
+export interface EngineResult<TResult = Record<string, unknown>>
+  extends ProvenanceEnvelope,
+    OutputAttribution {
+  engine_name: EngineName;
+  status: EngineStatus;
+  result: TResult;
+  explanation: string;
+  warnings: string[];
+  provenance?: ProvenanceEnvelope;
+  attribution?: OutputAttribution;
+}
+
+export interface FogcastLegEstimate {
+  service_id: string;
+  leg_index: number;
+  from_station_id: string;
+  to_station_id: string;
+  scheduled_departure_utc: string;
+  scheduled_arrival_utc: string;
+  predicted_departure_utc: string | null;
+  predicted_arrival_utc: string | null;
+  departure_delay_minutes: number | UnknownValue;
+  estimated_delay_minutes: number | UnknownValue;
+  scheduled_dwell_minutes: number;
+  minimum_turnaround_minutes: number;
+  status: string;
+}
+
+export interface FogcastResultPayload {
+  affected_stations: string[];
+  leg_estimates: FogcastLegEstimate[];
+  propagation_parameters?: Record<string, unknown>;
+}
+
+export interface FogbridgeResultPayload {
+  from_service_id: string;
+  to_service_id: string;
+  transfer_station_id: string;
+  predicted_arrival_utc: string | null;
+  connecting_departure_utc: string | null;
+  remaining_transfer_minutes: number | UnknownValue;
+  minimum_transfer_minutes: number | UnknownValue;
+  buffer_after_minimum: number | UnknownValue;
+  risk_band: TransferRiskBand;
+  arithmetic_trace: string;
+  threshold_disclaimer: string;
+}
+
+export interface PlatformflowZoneEstimate {
+  station_id: string;
+  zone_id: string;
+  window_start_utc: string;
+  window_end_utc: string;
+  occupancy_baseline: number | UnknownValue;
+  average_group_size: number | UnknownValue;
+  estimated_exits_per_window: number | UnknownValue;
+  arrivals_t: number;
+  departures_t: number;
+  raw_occupancy: number | UnknownValue;
+  estimated_occupancy: number | UnknownValue;
+  configured_capacity: number | UnknownValue;
+  pressure_ratio: number | null;
+  pressure_band: PressureBand;
+  reason_code: string;
+}
+
+export interface PlatformflowResultPayload {
+  window_minutes: number;
+  field_units?: Record<string, string>;
+  zone_estimates: PlatformflowZoneEstimate[];
+}
+
+export interface JourneyguardStep {
+  edge_id: string;
+  from_node: string;
+  to_node: string;
+  walk_minutes: number;
+  crowd_preference_penalty: number;
+  preference_cost: number;
+  step_free: boolean;
+  availability_status: string;
+  target_zone_id: string;
+  target_pressure_band: PressureBand;
+  target_staffing_status: string;
+}
+
+export interface JourneyguardResultPayload {
+  station_id: string;
+  origin_node_id: string;
+  destination_node_id: string;
+  step_free_required: boolean;
+  avoid_crowded_zones: boolean;
+  route_status: string;
+  reason_code: string;
+  total_walk_minutes: number | null;
+  total_preference_cost: number | null;
+  steps: JourneyguardStep[];
+  excluded_unknown_edges: string[];
+  excluded_inaccessible_edges: string[];
+  excluded_unavailable_edges: string[];
+  penalty_note: string;
+}
+
+export interface AlertGateResultPayload {
+  decision: AlertGateDecision;
+  notification_eligible: boolean;
+  dispatch_status: string;
+  delivered: boolean;
+  sns_transport_enabled: boolean;
+  decision_table_version: string;
+  priority_evaluated: number;
+  reason_codes: string[];
+  input_freshness_summary: Record<string, FreshnessStatus>;
+  overall_freshness_status: FreshnessStatus;
+  priority_4_flags: {
+    material_risk: boolean;
+    incomplete_context: boolean;
+    triggered: boolean;
+  };
+  connection_notice: {
+    included: boolean;
+    risk_band: TransferRiskBand;
+    remaining_transfer_minutes: number | UnknownValue;
+    buffer_after_minimum: number | UnknownValue;
+    summary: string;
+  };
+  route_guidance: {
+    included: boolean;
+    route_status: string;
+    step_free_required: boolean;
+    steps: JourneyguardStep[];
+    excluded_unknown_edges: string[];
+    note: string;
+  };
+  crowd_advisory: {
+    included: boolean;
+    pressure_status: string;
+    zone_bands?: Record<string, PressureBand>;
+    summary: string;
+  };
+}
+
+export interface ScenarioBundleSummary extends ProvenanceEnvelope {
+  scenario_id: string;
+  event_id: string;
+  state: ScenarioLifecycleState;
+  alert_gate_decision: AlertGateDecision;
+  notification_eligible: boolean;
+  dispatch_status: string;
+  fogbridge_risk_band: TransferRiskBand;
+  journeyguard_route_status: string;
+  duration_ms: number;
+  provenance: ProvenanceEnvelope;
+}
+
+export interface ScenarioBundle {
+  summary: ScenarioBundleSummary;
+  engines: {
+    fogcast: EngineResult<FogcastResultPayload>;
+    fogbridge: EngineResult<FogbridgeResultPayload>;
+    platformflow: EngineResult<PlatformflowResultPayload>;
+    journeyguard: EngineResult<JourneyguardResultPayload>;
+    alert_gate: EngineResult<AlertGateResultPayload>;
+  };
+}
+
+export interface CreateScenarioRequest {
+  corridor_id: string;
+  occurred_at?: string;
+  disruption: DisruptionSpec;
+  passenger_routing_preferences: PassengerRoutingPreferences;
+  origin_node_id: string;
+  destination_node_id: string;
+  station_graph_id?: string;
+  data_mode?: DataMode;
+  dataset_version?: string;
+  engine_bundle_version?: string;
+  include_unknown_fixtures?: boolean;
+  service_source_timestamp?: string;
+}
+
+export interface CreateScenarioResponse extends ProvenanceEnvelope {
+  scenario_id: string;
+  state: ScenarioLifecycleState;
+  event_id: string;
+  eventbridge_event_id?: string;
+  idempotent_replay?: boolean;
+  pipeline_telemetry: PipelineTelemetryEntry[];
+  provenance: ProvenanceEnvelope;
+}
+
+export interface ScenarioStatusResponse extends ProvenanceEnvelope {
+  scenario_id: string;
+  state: ScenarioLifecycleState;
+  event_id?: string;
+  corridor_id?: string;
+  occurred_at?: string;
+  created_at?: string;
+  updated_at?: string;
+  route_query?: {
+    origin_node_id: string;
+    destination_node_id: string;
+  };
+  pipeline_telemetry?: PipelineTelemetryEntry[];
+  operator_acknowledgements?: OperatorAcknowledgementEntry[];
+  failure_reason_code?: string;
+  last_error_code?: string;
+  retry_count?: number;
+  max_receive_count?: number;
+  dlq_archived?: boolean;
+  dlq_archived_at?: string;
+  bundle: ScenarioBundle | null;
+  provenance: ProvenanceEnvelope;
+}
+
+export interface CorridorStationZoneSummary {
+  station_id: string;
+  station_name: string;
+  fog_risk_profile?: string;
+  zones: Array<{
+    zone_id: string;
+    zone_name?: string;
+    configured_capacity: number | UnknownValue;
+    capacity_source: string;
+    source_id: string;
+    source_timestamp: string | null;
+  }>;
+}
+
+export interface CorridorServiceLeg {
+  leg_index: number;
+  from_station_id: string;
+  to_station_id: string;
+  scheduled_departure_utc: string;
+  scheduled_arrival_utc: string;
+  scheduled_dwell_minutes: number;
+  minimum_turnaround_minutes: number;
+}
+
+export interface CorridorServiceSummary {
+  service_id: string;
+  service_name: string;
+  legs: CorridorServiceLeg[];
+}
+
+export interface CorridorResponse extends ProvenanceEnvelope {
+  corridor_id: string;
+  corridor_name: string;
+  stations: CorridorStationZoneSummary[];
+  services: CorridorServiceSummary[];
+  default_transfer_policy: Record<string, unknown>;
+  provenance: ProvenanceEnvelope;
+}
+
+export interface StationZonesResponse extends ProvenanceEnvelope {
+  corridor_id: string;
+  station_id: string;
+  station_name: string;
+  fog_risk_profile?: string;
+  zones: Array<{
+    zone_id: string;
+    zone_name?: string;
+    configured_capacity: number | UnknownValue;
+    capacity_source: string;
+    baseline?: {
+      occupancy_baseline: number | UnknownValue;
+      average_group_size: number | UnknownValue;
+      estimated_exits_per_window: number | UnknownValue;
+      source_timestamp: string | null;
+    } | null;
+  }>;
+  provenance: ProvenanceEnvelope;
+}
+
+export interface OperatorScenarioIndexItem {
+  scenario_id: string;
+  event_id?: string;
+  corridor_id: string;
+  occurred_at: string;
+  state: ScenarioLifecycleState;
+  freshness_status: FreshnessStatus;
+  alert_gate_decision?: AlertGateDecision;
+  failure_reason_code?: string;
+  last_error_code?: string;
+  retry_count?: number;
+  dlq_archived?: boolean;
+  updated_at: string;
+}
+
+export interface DlqArchiveItem {
+  scenario_id: string;
+  event_id: string;
+  message_id: string;
+  receive_count: number;
+  reason_code: string;
+  archived_at: string;
+}
+
+export interface OperatorOverviewResponse extends ProvenanceEnvelope {
+  scenarios: OperatorScenarioIndexItem[];
+  count: number;
+  failed_count: number;
+  retry_pending_count: number;
+  dlq_status: {
+    configured: boolean;
+    status: string;
+    approximate_messages?: number;
+    approximate_in_flight?: number;
+    archived_dlq_count: number;
+    dlq_exhausted_scenarios: DlqArchiveItem[];
+    exhausted_detected: boolean;
+  };
+  provenance: ProvenanceEnvelope;
+}
+
+export interface OperatorAcknowledgeRequest {
+  action: "ACKNOWLEDGE" | "REPLAY_DUPLICATE_EVENT" | "REPROCESS_FAILED_SCENARIO";
+  note: string;
+}
+
+export interface OperatorAcknowledgeResponse extends ProvenanceEnvelope {
+  scenario_id: string;
+  acknowledged: boolean;
+  acknowledged_at: string;
+  acknowledged_by_role: string;
+  note: string;
+  action: string;
+  state?: ScenarioLifecycleState;
+  replayed_event_id?: string;
+  recovery_event_id?: string;
+  eventbridge_event_id?: string;
+  provenance: ProvenanceEnvelope;
+}
+
+export interface PublicErrorResponse {
+  error: {
+    code: string;
+    message: string;
+  };
+  provenance?: ProvenanceEnvelope;
+}
+
+export function formatUtcToIstLabel(utcIsoTimestamp: string | null | undefined): string {
+  if (!utcIsoTimestamp) {
+    return "UNKNOWN";
+  }
+  const parsed = new Date(utcIsoTimestamp);
+  if (Number.isNaN(parsed.getTime())) {
+    return "UNKNOWN";
+  }
+  return (
+    new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      dateStyle: "medium",
+      timeStyle: "medium",
+      hour12: false,
+    }).format(parsed) + " IST"
+  );
+}

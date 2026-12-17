@@ -1,0 +1,33 @@
+{
+  "name": "railfrost-frontend",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "RAILFROST v2.0 Passenger & Operations Decision-Support Prototype UI (dependencies not yet installed).",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "amazon-cognito-identity-js": "10.0.3",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "overrides": {
+    "rollup": "npm:@rollup/wasm-node@4.71.1"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.1.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^25.0.1",
+    "rollup": "npm:@rollup/wasm-node@^4.71.1",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
