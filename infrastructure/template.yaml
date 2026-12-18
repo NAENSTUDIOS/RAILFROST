@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  RAILFROST v2.0 serverless architecture definition (ap-south-1).
-  Phase 3A backend infrastructure definition: NOT DEPLOYED. Deployment requires explicit founder IAM and cost approval.
+  RAILFROST v3.0 serverless architecture definition (ap-south-1).
+  Adaptive Autonomous Railway Intelligence extending RAILFROST v2.0. NOT DEPLOYED until explicit founder IAM and cost approval.
 
 Parameters:
   EnvironmentName:
@@ -44,9 +44,33 @@ Parameters:
     Type: CommaDelimitedList
     Default: http://localhost:5173
     Description: Restrictive CORS origins permitted for API Gateway HTTP API calls.
+  DesignatedOperatorUsername:
+    Type: String
+    Default: railfrost-command-operator
+    Description: Single designated Command Center operator identity allowed to redeem CUSTOM_AUTH access codes.
+  BedrockModelId:
+    Type: String
+    Default: apac.amazon.nova-lite-v1:0
+    Description: Amazon Bedrock inference profile or model ID for bounded per-cycle Scenario Director & Analyst JSON synthesis.
+  EnableSageMakerEndpoint:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'false'
+      - 'true'
+    Description: Enable SageMaker Serverless Inference Endpoint after uploading model.tar.gz to private S3 fixtures bucket.
+  SageMakerInferenceImageUri:
+    Type: String
+    Default: 720646828776.dkr.ecr.ap-south-1.amazonaws.com/sagemaker-scikit-learn:1.2-1-cpu-py3
+    Description: Official AWS ap-south-1 SageMaker Scikit-Learn CPU container image URI.
+  SageMakerModelDataKey:
+    Type: String
+    Default: ml/rf-delay-gbdt-v3.0.1/model.tar.gz
+    Description: S3 object key inside the private fixtures bucket holding the trained pure-JSON GBDT model tarball.
 
 Conditions:
   IsSnsDispatchEnabled: !Equals [!Ref EnableSnsDispatch, 'true']
+  IsSageMakerEnabled: !Equals [!Ref EnableSageMakerEndpoint, 'true']
 
 Globals:
   Function:
@@ -91,7 +115,6 @@ Resources:
   RailfrostFixturesBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub railfrost-${EnvironmentName}-${AWS::AccountId}-fixtures
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -132,7 +155,28 @@ Resources:
     Properties:
       QueueName: !Sub railfrost-${EnvironmentName}-scenario-dlq
       MessageRetentionPeriod: 604800
+      VisibilityTimeout: 120
       SqsManagedSseEnabled: true
+
+  ScenarioProcessingDlqPolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref ScenarioProcessingDLQ
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowEventBridgeRuleTargetDeadLetterSend
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt ScenarioProcessingDLQ.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt ScenarioRequestedRule.Arn
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
 
   ScenarioProcessingQueue:
     Type: AWS::SQS::Queue
@@ -143,7 +187,7 @@ Resources:
       SqsManagedSseEnabled: true
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt ScenarioProcessingDLQ.Arn
-        maxReceiveCount: 3
+        maxReceiveCount: 5
 
   ScenarioProcessingQueuePolicy:
     Type: AWS::SQS::QueuePolicy
@@ -162,6 +206,8 @@ Resources:
             Condition:
               ArnEquals:
                 aws:SourceArn: !GetAtt ScenarioRequestedRule.Arn
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
 
   ScenarioRequestedRule:
     Type: AWS::Events::Rule
@@ -176,6 +222,233 @@ Resources:
       Targets:
         - Id: ScenarioProcessingSqsTarget
           Arn: !GetAtt ScenarioProcessingQueue.Arn
+          RetryPolicy:
+            MaximumRetryAttempts: 3
+            MaximumEventAgeInSeconds: 3600
+          DeadLetterConfig:
+            Arn: !GetAtt ScenarioProcessingDLQ.Arn
+
+  SimulationCycleQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub railfrost-${EnvironmentName}-sim-cycle-queue
+      # 6x SimulationControllerFunction Timeout (90s) + MaximumBatchingWindowInSeconds (0s) = 540s
+      VisibilityTimeout: 540
+      MessageRetentionPeriod: 604800
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ScenarioProcessingDLQ.Arn
+        maxReceiveCount: 5
+
+  PassengerPostConfirmationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub railfrost-${EnvironmentName}-pax-postconf-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RailfrostPassengerPostConfirmationLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: PostConfCloudWatchLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/railfrost-${EnvironmentName}-pax-postconf:*
+
+  PassengerPostConfirmationLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/railfrost-${EnvironmentName}-pax-postconf
+      RetentionInDays: !Ref LogRetentionDays
+
+  PassengerPostConfirmationFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: PassengerPostConfirmationLogGroup
+    Properties:
+      FunctionName: !Sub railfrost-${EnvironmentName}-pax-postconf
+      CodeUri: ../backend/src
+      Handler: railfrost.auth.cognito_triggers.post_confirmation_handler
+      Role: !GetAtt PassengerPostConfirmationRole.Arn
+
+  PassengerUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub railfrost-${EnvironmentName}-passengers
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+      LambdaConfig:
+        PostConfirmation: !GetAtt PassengerPostConfirmationFunction.Arn
+
+  # Separate IAM Policy eliminates CFN circular dependency while scoping strictly to exact PassengerUserPool ARN
+  PassengerPostConfirmationGroupPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: RailfrostPassengerPostConfirmationGroupScope
+      Roles:
+        - !Ref PassengerPostConfirmationRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AssignPassengerGroupOnly
+            Effect: Allow
+            Action:
+              - cognito-idp:AdminAddUserToGroup
+            Resource: !GetAtt PassengerUserPool.Arn
+
+  PassengerPostConfirmationPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt PassengerPostConfirmationFunction.Arn
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt PassengerUserPool.Arn
+
+  PassengerUserPoolGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: passenger
+      UserPoolId: !Ref PassengerUserPool
+      Description: Self-registered passenger accounts strictly isolated to PASSENGER#<sub> records.
+
+  PassengerUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub railfrost-${EnvironmentName}-passenger-client
+      UserPoolId: !Ref PassengerUserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  OperatorAuthBasicRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub railfrost-${EnvironmentName}-op-auth-basic-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RailfrostOpAuthChallengeLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: OpAuthChallengeLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/railfrost-${EnvironmentName}-op-define-auth:*
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/railfrost-${EnvironmentName}-op-create-auth:*
+
+  OperatorVerifyAuthRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub railfrost-${EnvironmentName}-op-verify-auth-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RailfrostOpVerifyCodeLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: OpVerifyLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/railfrost-${EnvironmentName}-op-verify-auth:*
+              - Sid: DynamoOperatorAuthCodeVerifyOnly
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt RailfrostTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys:
+                      - OP_AUTH#*
+
+  OperatorDefineAuthLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/railfrost-${EnvironmentName}-op-define-auth
+      RetentionInDays: !Ref LogRetentionDays
+
+  OperatorCreateAuthLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/railfrost-${EnvironmentName}-op-create-auth
+      RetentionInDays: !Ref LogRetentionDays
+
+  OperatorVerifyAuthLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/railfrost-${EnvironmentName}-op-verify-auth
+      RetentionInDays: !Ref LogRetentionDays
+
+  OperatorDefineAuthFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: OperatorDefineAuthLogGroup
+    Properties:
+      FunctionName: !Sub railfrost-${EnvironmentName}-op-define-auth
+      CodeUri: ../backend/src
+      Handler: railfrost.auth.cognito_triggers.define_auth_challenge_handler
+      Role: !GetAtt OperatorAuthBasicRole.Arn
+      Environment:
+        Variables:
+          RAILFROST_OPERATOR_USERNAME: !Ref DesignatedOperatorUsername
+
+  OperatorCreateAuthFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: OperatorCreateAuthLogGroup
+    Properties:
+      FunctionName: !Sub railfrost-${EnvironmentName}-op-create-auth
+      CodeUri: ../backend/src
+      Handler: railfrost.auth.cognito_triggers.create_auth_challenge_handler
+      Role: !GetAtt OperatorAuthBasicRole.Arn
+
+  OperatorVerifyAuthFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: OperatorVerifyAuthLogGroup
+    Properties:
+      FunctionName: !Sub railfrost-${EnvironmentName}-op-verify-auth
+      CodeUri: ../backend/src
+      Handler: railfrost.auth.cognito_triggers.verify_auth_challenge_handler
+      Role: !GetAtt OperatorVerifyAuthRole.Arn
+      Environment:
+        Variables:
+          RAILFROST_TABLE_NAME: !Ref RailfrostTable
+          RAILFROST_OPERATOR_USERNAME: !Ref DesignatedOperatorUsername
 
   OperatorUserPool:
     Type: AWS::Cognito::UserPool
@@ -185,6 +458,34 @@ Resources:
         AllowAdminCreateUserOnly: true
       AutoVerifiedAttributes:
         - email
+      LambdaConfig:
+        DefineAuthChallenge: !GetAtt OperatorDefineAuthFunction.Arn
+        CreateAuthChallenge: !GetAtt OperatorCreateAuthFunction.Arn
+        VerifyAuthChallengeResponse: !GetAtt OperatorVerifyAuthFunction.Arn
+
+  OperatorDefineAuthPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt OperatorDefineAuthFunction.Arn
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt OperatorUserPool.Arn
+
+  OperatorCreateAuthPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt OperatorCreateAuthFunction.Arn
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt OperatorUserPool.Arn
+
+  OperatorVerifyAuthPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt OperatorVerifyAuthFunction.Arn
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt OperatorUserPool.Arn
 
   OperatorUserPoolGroup:
     Type: AWS::Cognito::UserPoolGroup
@@ -202,6 +503,17 @@ Resources:
       PreventUserExistenceErrors: ENABLED
       ExplicitAuthFlows:
         - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  OperatorCommandClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub railfrost-${EnvironmentName}-command-code-client
+      UserPoolId: !Ref OperatorUserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_CUSTOM_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
 
   HttpApiAccessLogGroup:
@@ -230,7 +542,7 @@ Resources:
         ThrottlingRateLimit: 10
       AccessLogSettings:
         DestinationArn: !GetAtt HttpApiAccessLogGroup.Arn
-        Format: '{"requestId":"$context.requestId","routeKey":"$context.routeKey","status":$context.status,"latencyMs":$context.responseLatency,"ip":"$context.identity.sourceIp"}'
+        Format: '{"requestId":"$context.requestId","routeKey":"$context.routeKey","status":$context.status,"latencyMs":$context.responseLatency}'
       Auth:
         Authorizers:
           OperatorJwtAuthorizer:
@@ -238,7 +550,13 @@ Resources:
             JwtConfiguration:
               issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${OperatorUserPool}
               audience:
-                - !Ref OperatorUserPoolClient
+                - !Ref OperatorCommandClient
+          PassengerJwtAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${PassengerUserPool}
+              audience:
+                - !Ref PassengerUserPoolClient
 
   CommandExecutionRole:
     Type: AWS::IAM::Role
@@ -269,6 +587,7 @@ Resources:
                   - dynamodb:PutItem
                   - dynamodb:UpdateItem
                   - dynamodb:Query
+                  - dynamodb:TransactWriteItems
                 Resource: !GetAtt RailfrostTable.Arn
               - Sid: EventBridgeScenarioPut
                 Effect: Allow
@@ -279,12 +598,19 @@ Resources:
                 Effect: Allow
                 Action:
                   - s3:GetObject
-                Resource: !Sub ${RailfrostFixturesBucket.Arn}/${DatasetVersion}/*
+                Resource:
+                  - !Sub ${RailfrostFixturesBucket.Arn}/${DatasetVersion}/*
+                  - !Sub ${RailfrostFixturesBucket.Arn}/demo-corridor-v2/*
               - Sid: SqsDlqAttributeRead
                 Effect: Allow
                 Action:
                   - sqs:GetQueueAttributes
                 Resource: !GetAtt ScenarioProcessingDLQ.Arn
+              - Sid: SqsSimulationCycleEnqueue
+                Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt SimulationCycleQueue.Arn
 
   WorkerExecutionRole:
     Type: AWS::IAM::Role
@@ -372,6 +698,15 @@ Resources:
           RAILFROST_EVENT_BUS_NAME: !Ref ScenarioBus
           RAILFROST_FIXTURES_BUCKET: !Ref RailfrostFixturesBucket
           RAILFROST_DLQ_URL: !Ref ScenarioProcessingDLQ
+          RAILFROST_SIM_CYCLE_QUEUE_URL: !Ref SimulationCycleQueue
+          RAILFROST_OPERATOR_USERNAME: !Ref DesignatedOperatorUsername
+          RAILFROST_OPERATOR_COMMAND_CLIENT_ID: !Ref OperatorCommandClient
+          RAILFROST_PASSENGER_CLIENT_ID: !Ref PassengerUserPoolClient
+          RAILFROST_MAX_DAILY_SIM_RUNS: '10'
+          RAILFROST_MAX_DAILY_SIM_CYCLES: '60'
+          RAILFROST_MAX_DAILY_AI_CALLS: '60'
+          RAILFROST_MAX_MONTHLY_SIM_CYCLES: '300'
+          RAILFROST_MAX_MONTHLY_AI_CALLS: '300'
       Events:
         PostScenario:
           Type: HttpApi
@@ -379,6 +714,8 @@ Resources:
             ApiId: !Ref RailfrostHttpApi
             Path: /v1/scenarios
             Method: POST
+            Auth:
+              Authorizer: OperatorJwtAuthorizer
         GetScenario:
           Type: HttpApi
           Properties:
@@ -413,6 +750,124 @@ Resources:
             Method: POST
             Auth:
               Authorizer: OperatorJwtAuthorizer
+        StartOperatorSimulation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/operator/simulations
+            Method: POST
+            Auth:
+              Authorizer: OperatorJwtAuthorizer
+        StartSimulationCompat:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/simulations
+            Method: POST
+            Auth:
+              Authorizer: OperatorJwtAuthorizer
+        ListOperatorSimulations:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/operator/simulations
+            Method: GET
+            Auth:
+              Authorizer: OperatorJwtAuthorizer
+        GetOperatorSimulationDetail:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/operator/simulations/{runId}
+            Method: GET
+            Auth:
+              Authorizer: OperatorJwtAuthorizer
+        StopOperatorSimulation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/operator/simulations/{runId}/stop
+            Method: POST
+            Auth:
+              Authorizer: OperatorJwtAuthorizer
+        StopSimulationCompat:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/simulations/{runId}/stop
+            Method: POST
+            Auth:
+              Authorizer: OperatorJwtAuthorizer
+        PauseOperatorSimulation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/operator/simulations/{runId}/pause
+            Method: POST
+            Auth:
+              Authorizer: OperatorJwtAuthorizer
+        ResumeOperatorSimulation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/operator/simulations/{runId}/resume
+            Method: POST
+            Auth:
+              Authorizer: OperatorJwtAuthorizer
+        PassengerJoinJourney:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/passenger/journeys/join
+            Method: POST
+            Auth:
+              Authorizer: PassengerJwtAuthorizer
+        PassengerListJourneys:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/passenger/journeys
+            Method: GET
+            Auth:
+              Authorizer: PassengerJwtAuthorizer
+        PassengerGetJourney:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/passenger/journeys/{runId}
+            Method: GET
+            Auth:
+              Authorizer: PassengerJwtAuthorizer
+        PublicNetworkState:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/network/state
+            Method: GET
+        OperatorAdvanceNetwork:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/operator/network/advance
+            Method: POST
+            Auth:
+              Authorizer: OperatorJwtAuthorizer
+        PassengerSearchServices:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/passenger/services
+            Method: GET
+            Auth:
+              Authorizer: PassengerJwtAuthorizer
+        PassengerSelectJourney:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/passenger/journeys/select
+            Method: POST
+            Auth:
+              Authorizer: PassengerJwtAuthorizer
 
   WorkerFunction:
     Type: AWS::Serverless::Function
@@ -426,7 +881,7 @@ Resources:
         Variables:
           RAILFROST_TABLE_NAME: !Ref RailfrostTable
           RAILFROST_FIXTURES_BUCKET: !Ref RailfrostFixturesBucket
-          RAILFROST_SQS_MAX_RECEIVE_COUNT: '3'
+          RAILFROST_SQS_MAX_RECEIVE_COUNT: '5'
           RAILFROST_DLQ_ARN: !GetAtt ScenarioProcessingDLQ.Arn
           OPERATOR_SNS_TOPIC_ARN: !If
             - IsSnsDispatchEnabled
@@ -438,6 +893,7 @@ Resources:
           Properties:
             Queue: !GetAtt ScenarioProcessingQueue.Arn
             BatchSize: 5
+            MaximumBatchingWindowInSeconds: 0
             FunctionResponseTypes:
               - ReportBatchItemFailures
         ScenarioDlqTrigger:
@@ -445,6 +901,202 @@ Resources:
           Properties:
             Queue: !GetAtt ScenarioProcessingDLQ.Arn
             BatchSize: 5
+            MaximumBatchingWindowInSeconds: 0
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+  SageMakerExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: IsSageMakerEnabled
+    Properties:
+      RoleName: !Sub railfrost-${EnvironmentName}-sagemaker-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: sagemaker.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RailfrostSageMakerServerlessLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: SageMakerLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - logs:DescribeLogStreams
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/sagemaker/Endpoints/railfrost-${EnvironmentName}-delay-forecast*
+              - Sid: SageMakerReadModelTarball
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: !Sub ${RailfrostFixturesBucket.Arn}/ml/*
+              - Sid: SageMakerPullSklearnContainer
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                Resource: !Sub arn:${AWS::Partition}:ecr:${AWS::Region}:720646828776:repository/sagemaker-scikit-learn
+              - Sid: SageMakerEcrAuthToken
+                Effect: Allow
+                Action:
+                  - ecr:GetAuthorizationToken
+                Resource: '*'
+
+  DelayForecastEndpointLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: IsSageMakerEnabled
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub /aws/sagemaker/Endpoints/railfrost-${EnvironmentName}-delay-forecast
+      RetentionInDays: !Ref LogRetentionDays
+
+  DelayForecastModel:
+    Type: AWS::SageMaker::Model
+    Condition: IsSageMakerEnabled
+    Properties:
+      ModelName: !Sub railfrost-${EnvironmentName}-delay-gbdt-v3
+      ExecutionRoleArn: !GetAtt SageMakerExecutionRole.Arn
+      PrimaryContainer:
+        Image: !Ref SageMakerInferenceImageUri
+        ModelDataUrl: !Sub s3://${RailfrostFixturesBucket}/${SageMakerModelDataKey}
+        Environment:
+          SAGEMAKER_PROGRAM: inference.py
+          SAGEMAKER_SUBMIT_DIRECTORY: /opt/ml/model/code
+          SAGEMAKER_CONTAINER_LOG_LEVEL: '20'
+          SAGEMAKER_REGION: !Ref AWS::Region
+
+  DelayForecastEndpointConfig:
+    Type: AWS::SageMaker::EndpointConfig
+    Condition: IsSageMakerEnabled
+    Properties:
+      EndpointConfigName: !Sub railfrost-${EnvironmentName}-delay-serverless-cfg
+      ProductionVariants:
+        - VariantName: AllTraffic
+          ModelName: !GetAtt DelayForecastModel.ModelName
+          ServerlessConfig:
+            MemorySizeInMB: 2048
+            MaxConcurrency: 2
+
+  DelayForecastEndpoint:
+    Type: AWS::SageMaker::Endpoint
+    Condition: IsSageMakerEnabled
+    DependsOn: DelayForecastEndpointLogGroup
+    Properties:
+      EndpointName: !Sub railfrost-${EnvironmentName}-delay-forecast
+      EndpointConfigName: !GetAtt DelayForecastEndpointConfig.EndpointConfigName
+
+  SimulationControllerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub railfrost-${EnvironmentName}-sim-controller-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RailfrostSimControllerLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: SimControllerCloudWatchLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/railfrost-${EnvironmentName}-sim-controller:*
+              - Sid: SimCycleSqsConsumeAndSchedule
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:ChangeMessageVisibility
+                  - sqs:GetQueueAttributes
+                  - sqs:SendMessage
+                Resource: !GetAtt SimulationCycleQueue.Arn
+              - Sid: SimControllerDynamoAtomicState
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:TransactWriteItems
+                Resource: !GetAtt RailfrostTable.Arn
+              - Sid: SimControllerS3CorridorV2Read
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: !Sub ${RailfrostFixturesBucket.Arn}/demo-corridor-v2/*
+              - Sid: SimControllerBedrockBoundedConverse
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                Resource:
+                  # Exact APAC Nova Lite profile + 6 verified destination region ARNs (zero global '*' wildcard)
+                  - !Sub arn:${AWS::Partition}:bedrock:ap-south-1::foundation-model/amazon.nova-lite-v1:0
+                  - !Sub arn:${AWS::Partition}:bedrock:ap-southeast-1::foundation-model/amazon.nova-lite-v1:0
+                  - !Sub arn:${AWS::Partition}:bedrock:ap-southeast-2::foundation-model/amazon.nova-lite-v1:0
+                  - !Sub arn:${AWS::Partition}:bedrock:ap-northeast-1::foundation-model/amazon.nova-lite-v1:0
+                  - !Sub arn:${AWS::Partition}:bedrock:ap-northeast-2::foundation-model/amazon.nova-lite-v1:0
+                  - !Sub arn:${AWS::Partition}:bedrock:ap-northeast-3::foundation-model/amazon.nova-lite-v1:0
+                  - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}
+              - !If
+                - IsSageMakerEnabled
+                - Sid: SimControllerSageMakerInvoke
+                  Effect: Allow
+                  Action:
+                    - sagemaker:InvokeEndpoint
+                  Resource: !Sub arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:endpoint/railfrost-${EnvironmentName}-delay-forecast
+                - !Ref AWS::NoValue
+
+  SimulationControllerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/railfrost-${EnvironmentName}-sim-controller
+      RetentionInDays: !Ref LogRetentionDays
+
+  SimulationControllerFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: SimulationControllerLogGroup
+    Properties:
+      FunctionName: !Sub railfrost-${EnvironmentName}-sim-controller
+      CodeUri: ../backend/src
+      Handler: railfrost.events.simulation_controller.lambda_handler
+      Role: !GetAtt SimulationControllerRole.Arn
+      Timeout: 90
+      MemorySize: 512
+      Environment:
+        Variables:
+          RAILFROST_TABLE_NAME: !Ref RailfrostTable
+          RAILFROST_FIXTURES_BUCKET: !Ref RailfrostFixturesBucket
+          RAILFROST_SIM_CYCLE_QUEUE_URL: !Ref SimulationCycleQueue
+          RAILFROST_BEDROCK_MODEL_ID: !Ref BedrockModelId
+          RAILFROST_MAX_DAILY_SIM_CYCLES: '60'
+          RAILFROST_MAX_DAILY_AI_CALLS: '60'
+          RAILFROST_MAX_MONTHLY_SIM_CYCLES: '300'
+          RAILFROST_MAX_MONTHLY_AI_CALLS: '300'
+          RAILFROST_SAGEMAKER_ENDPOINT_NAME: !If
+            - IsSageMakerEnabled
+            - !Sub railfrost-${EnvironmentName}-delay-forecast
+            - ''
+      Events:
+        SimulationCycleTrigger:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt SimulationCycleQueue.Arn
+            BatchSize: 1
+            MaximumBatchingWindowInSeconds: 0
             FunctionResponseTypes:
               - ReportBatchItemFailures
 
@@ -516,6 +1168,166 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
 
+  OperationsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: RAILFROST-Operations-Dashboard
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "API Gateway HTTP API Traffic & Errors",
+                "view": "timeSeries",
+                "stacked": false,
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 60,
+                "metrics": [
+                  [ "AWS/ApiGateway", "Count", "ApiId", "${RailfrostHttpApi}", { "label": "Requests" } ],
+                  [ ".", "4xx", ".", ".", { "label": "4xx Errors" } ],
+                  [ ".", "5xx", ".", ".", { "label": "5xx Errors" } ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "Command Lambda Invocations & Errors",
+                "view": "timeSeries",
+                "stacked": false,
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 60,
+                "metrics": [
+                  [ "AWS/Lambda", "Invocations", "FunctionName", "${CommandFunction}", { "label": "Command Invocations" } ],
+                  [ ".", "Errors", ".", ".", { "label": "Command Errors" } ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 6,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "Worker Lambda Invocations, Errors & Duration",
+                "view": "timeSeries",
+                "stacked": false,
+                "region": "${AWS::Region}",
+                "period": 60,
+                "metrics": [
+                  [ "AWS/Lambda", "Invocations", "FunctionName", "${WorkerFunction}", { "stat": "Sum", "label": "Worker Invocations" } ],
+                  [ ".", "Errors", ".", ".", { "stat": "Sum", "label": "Worker Errors" } ],
+                  [ ".", "Duration", ".", ".", { "stat": "Average", "yAxis": "right", "label": "Avg Duration (ms)" } ],
+                  [ ".", "Duration", ".", ".", { "stat": "Maximum", "yAxis": "right", "label": "Max Duration (ms)" } ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 6,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "SQS Processing Queue Depth & Oldest Age / DLQ Depth",
+                "view": "timeSeries",
+                "stacked": false,
+                "region": "${AWS::Region}",
+                "stat": "Maximum",
+                "period": 60,
+                "metrics": [
+                  [ "AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${ScenarioProcessingQueue.QueueName}", { "label": "Queue Visible Depth" } ],
+                  [ ".", "ApproximateAgeOfOldestMessage", ".", ".", { "yAxis": "right", "label": "Oldest Message Age (s)" } ],
+                  [ ".", "ApproximateNumberOfMessagesVisible", "QueueName", "${ScenarioProcessingDLQ.QueueName}", { "label": "DLQ Visible Messages" } ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 12,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "DynamoDB Consumed Read/Write Capacity Units",
+                "view": "timeSeries",
+                "stacked": false,
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 60,
+                "metrics": [
+                  [ "AWS/DynamoDB", "ConsumedReadCapacityUnits", "TableName", "${RailfrostTable}", { "label": "Consumed Read Units" } ],
+                  [ ".", "ConsumedWriteCapacityUnits", ".", ".", { "label": "Consumed Write Units" } ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 12,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "RAILFROST Scenario Completions, Retries & Failures",
+                "view": "timeSeries",
+                "stacked": false,
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 60,
+                "metrics": [
+                  [ "RAILFROST", "ScenarioAccepted", "service", "railfrost-command", { "label": "Scenarios Accepted" } ],
+                  [ ".", "EventBridgePublishFailure", ".", ".", { "label": "EventBridge Publish Failures" } ],
+                  [ ".", "OperatorRecoveryTriggered", ".", ".", { "label": "Operator Recoveries" } ],
+                  [ ".", "OperatorDuplicateEventReplay", ".", ".", { "label": "Operator Duplicate Replays" } ],
+                  [ "RAILFROST", "ScenarioCompleted", "service", "railfrost-worker", { "label": "Scenarios Completed" } ],
+                  [ ".", "WorkerRetryScheduled", ".", ".", { "label": "Worker Retries Scheduled" } ],
+                  [ ".", "WorkerExecutionFailure", ".", ".", { "label": "Worker Terminal Failures" } ],
+                  [ ".", "ScenarioDlqExhausted", ".", ".", { "label": "DLQ Exhausted / Archived" } ],
+                  [ ".", "WorkerValidationFailure", ".", ".", { "label": "Worker Validation Failures" } ],
+                  [ ".", "IdempotencyPayloadConflict", ".", ".", { "label": "Idempotency Conflicts" } ],
+                  [ ".", "TerminalFailureBlocked", ".", ".", { "label": "Terminal Failure Blocks" } ],
+                  [ ".", "WorkerExecutionDurationMs", ".", ".", { "stat": "Average", "yAxis": "right", "label": "Engine Duration Avg (ms)" } ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 18,
+              "width": 24,
+              "height": 6,
+              "properties": {
+                "title": "RAILFROST 3.0 Autonomous Simulation Cycles, Controller & Cycle Queue",
+                "view": "timeSeries",
+                "stacked": false,
+                "region": "${AWS::Region}",
+                "period": 60,
+                "metrics": [
+                  [ "RAILFROST", "SimulationRunStarted", "service", "railfrost-command", { "stat": "Sum", "label": "Sim Runs Started" } ],
+                  [ ".", "SimulationRunStopped", ".", ".", { "stat": "Sum", "label": "Sim Runs Stopped" } ],
+                  [ "RAILFROST", "SimulationCycleCompleted", "service", "railfrost-sim-controller", { "stat": "Sum", "label": "Sim Cycles Completed" } ],
+                  [ ".", "SimulationAiQuotaReached", ".", ".", { "stat": "Sum", "label": "AI Quota Safeguard Halts" } ],
+                  [ "AWS/Lambda", "Invocations", "FunctionName", "${SimulationControllerFunction}", { "stat": "Sum", "label": "Controller Invocations" } ],
+                  [ ".", "Errors", ".", ".", { "stat": "Sum", "label": "Controller Errors" } ],
+                  [ "AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${SimulationCycleQueue.QueueName}", { "stat": "Maximum", "label": "Cycle Queue Depth" } ]
+                ]
+              }
+            }
+          ]
+        }
+
 Outputs:
   PlannedHttpApiEndpoint:
     Description: API Gateway HTTP API base URL (routes include /v1 prefix; created only after approved deployment).
@@ -527,17 +1339,38 @@ Outputs:
     Description: Custom EventBridge bus name.
     Value: !Ref ScenarioBus
   PlannedFixturesBucketName:
-    Description: Private versioned S3 fixtures bucket name.
+    Description: Private versioned S3 fixtures bucket name (CloudFormation-generated on stack creation).
     Value: !Ref RailfrostFixturesBucket
   PlannedQueueUrl:
     Description: SQS processing queue URL.
     Value: !Ref ScenarioProcessingQueue
+  PlannedSimulationCycleQueueUrl:
+    Description: SQS bounded simulation cycle queue URL.
+    Value: !Ref SimulationCycleQueue
   PlannedDlqUrl:
     Description: SQS Dead-Letter Queue URL.
     Value: !Ref ScenarioProcessingDLQ
   PlannedUserPoolId:
-    Description: Cognito User Pool ID for operator authentication.
+    Description: Cognito User Pool ID for designated operator authentication.
     Value: !Ref OperatorUserPool
   PlannedUserPoolClientId:
-    Description: Cognito User Pool App Client ID (no client secret).
+    Description: Cognito User Pool SRP Client ID (legacy v2.0 operator client).
     Value: !Ref OperatorUserPoolClient
+  PlannedOperatorCommandClientId:
+    Description: Cognito Command Center CUSTOM_AUTH code-only Client ID (no client secret).
+    Value: !Ref OperatorCommandClient
+  PlannedPassengerUserPoolId:
+    Description: Cognito Passenger User Pool ID for self-registration & passenger isolation.
+    Value: !Ref PassengerUserPool
+  PlannedPassengerUserPoolClientId:
+    Description: Cognito Passenger App Client ID (SRP + refresh only, no secret).
+    Value: !Ref PassengerUserPoolClient
+  PlannedSageMakerEndpointName:
+    Description: SageMaker Serverless Inference Endpoint name (enabled after uploading model tarball).
+    Value: !If
+      - IsSageMakerEnabled
+      - !GetAtt DelayForecastEndpoint.EndpointName
+      - DISABLED_PRE_UPLOAD
+  PlannedDashboardName:
+    Description: CloudWatch Operations Dashboard name.
+    Value: !Ref OperationsDashboard

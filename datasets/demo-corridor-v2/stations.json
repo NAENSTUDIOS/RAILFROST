@@ -1,0 +1,169 @@
+{
+  "data_mode": "DEMO_DATA",
+  "dataset_version": "demo-corridor-v2",
+  "schema_version": "3.0.0",
+  "source_id": "demo-corridor-v2-stations",
+  "source_timestamp": "2026-12-17T03:00:00Z",
+  "corridor_id": "DEMO-CORRIDOR-V2",
+  "corridor_name": "RAILFROST 3.0 Adaptive Winter Fog Demonstration Corridor (Synthetic)",
+  "platforms": [
+    {
+      "platform_id": "PLATFORM-1",
+      "zone_id": "ZONE-PF-1",
+      "station_id": "DEMO-STN-03",
+      "label": "Platform 1 — Northbound & Trunk Interchange (Synthetic)",
+      "configured_capacity": 220
+    },
+    {
+      "platform_id": "PLATFORM-2",
+      "zone_id": "ZONE-PF-2",
+      "station_id": "DEMO-STN-03",
+      "label": "Platform 2 — Eastbound & Loop Interchange (Synthetic)",
+      "configured_capacity": 200
+    }
+  ],
+  "limitations": [
+    "Synthetic demonstration corridor only (5 stations, 2 interchange platforms); never represents live Indian Railways stations or capacities."
+  ],
+  "stations": [
+    {
+      "station_id": "DEMO-STN-01",
+      "station_name": "Northgate Origin Terminal (Synthetic)",
+      "corridor_order": 1,
+      "fog_risk_profile": "HIGH",
+      "zones": [
+        {
+          "zone_id": "ZONE-CONCOURSE",
+          "zone_type": "concourse",
+          "configured_capacity": 260,
+          "capacity_unit": "persons",
+          "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+          "source_id": "demo-corridor-v2-stations",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        },
+        {
+          "zone_id": "ZONE-PF-1",
+          "zone_type": "platform",
+          "configured_capacity": 190,
+          "capacity_unit": "persons",
+          "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+          "source_id": "demo-corridor-v2-stations",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        }
+      ]
+    },
+    {
+      "station_id": "DEMO-STN-02",
+      "station_name": "Fog Belt Junction (Synthetic)",
+      "corridor_order": 2,
+      "fog_risk_profile": "SEVERE",
+      "zones": [
+        {
+          "zone_id": "ZONE-CONCOURSE",
+          "zone_type": "concourse",
+          "configured_capacity": 180,
+          "capacity_unit": "persons",
+          "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+          "source_id": "demo-corridor-v2-stations",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        },
+        {
+          "zone_id": "ZONE-PF-1",
+          "zone_type": "platform",
+          "configured_capacity": 150,
+          "capacity_unit": "persons",
+          "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+          "source_id": "demo-corridor-v2-stations",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        }
+      ]
+    },
+    {
+      "station_id": "DEMO-STN-03",
+      "station_name": "Central Dual-Platform Interchange Hub (Synthetic)",
+      "corridor_order": 3,
+      "fog_risk_profile": "HIGH",
+      "zones": [
+        {
+          "zone_id": "ZONE-CONCOURSE",
+          "zone_type": "concourse",
+          "configured_capacity": 340,
+          "capacity_unit": "persons",
+          "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+          "source_id": "demo-corridor-v2-stations",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        },
+        {
+          "zone_id": "ZONE-PF-1",
+          "zone_type": "platform",
+          "configured_capacity": 220,
+          "capacity_unit": "persons",
+          "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+          "source_id": "demo-corridor-v2-stations",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        },
+        {
+          "zone_id": "ZONE-PF-2",
+          "zone_type": "platform",
+          "configured_capacity": 200,
+          "capacity_unit": "persons",
+          "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+          "source_id": "demo-corridor-v2-stations",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        },
+        {
+          "zone_id": "ZONE-WAITING-ANNEX",
+          "zone_type": "waiting_zone",
+          "configured_capacity": "UNKNOWN",
+          "capacity_unit": "persons",
+          "capacity_source": "UNKNOWN",
+          "source_id": "UNKNOWN",
+          "source_timestamp": null
+        }
+      ]
+    },
+    {
+      "station_id": "DEMO-STN-04",
+      "station_name": "East Corridor Terminus (Synthetic)",
+      "corridor_order": 4,
+      "fog_risk_profile": "MODERATE",
+      "zones": [
+        {
+          "zone_id": "ZONE-CONCOURSE",
+          "zone_type": "concourse",
+          "configured_capacity": 210,
+          "capacity_unit": "persons",
+          "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+          "source_id": "demo-corridor-v2-stations",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        },
+        {
+          "zone_id": "ZONE-PF-2",
+          "zone_type": "platform",
+          "configured_capacity": 170,
+          "capacity_unit": "persons",
+          "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+          "source_id": "demo-corridor-v2-stations",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        }
+      ]
+    },
+    {
+      "station_id": "DEMO-STN-05",
+      "station_name": "West Feeder Junction (Synthetic)",
+      "corridor_order": 5,
+      "fog_risk_profile": "MODERATE",
+      "zones": [
+        {
+          "zone_id": "ZONE-CONCOURSE",
+          "zone_type": "concourse",
+          "configured_capacity": 150,
+          "capacity_unit": "persons",
+          "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+          "source_id": "demo-corridor-v2-stations",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        }
+      ]
+    }
+  ]
+}

@@ -12,6 +12,10 @@ from railfrost.schemas.scenario import validate_opaque_id
 POWERTOOLS_IDEMPOTENCY_PK = "EVENT#IDEMPOTENCY"
 SCENARIO_INDEX_PK = "INDEX#SCENARIOS"
 DLQ_INDEX_PK = "INDEX#DLQ"
+SIMULATION_INDEX_PK = "INDEX#SIMULATIONS"
+VALIDATED_PLAYBOOK_PK = "PLAYBOOK#VALIDATED"
+ACTIVE_SIM_LOCK_PK = "SIM#ACTIVE_LOCK"
+OPERATOR_CODE_PK_PREFIX = "OP_AUTH#CODE#"
 
 
 def scenario_meta_key(scenario_id: str) -> dict[str, str]:
@@ -86,3 +90,83 @@ def compute_ttl_epoch(
     ref_dt = parse_utc_iso8601(reference_utc)
     expiry_dt = ref_dt + timedelta(days=ttl_days)
     return int(expiry_dt.timestamp())
+
+
+def sim_active_lock_key() -> dict[str, str]:
+    """Return PK/SK key preventing overlapping autonomous simulation runs."""
+    return {"PK": ACTIVE_SIM_LOCK_PK, "SK": "CURRENT"}
+
+
+def sim_run_meta_key(run_id: str) -> dict[str, str]:
+    """Return PK/SK key for an autonomous RAILFROST 3.0 simulation run META item."""
+    clean_id = validate_opaque_id(run_id, "run_id")
+    return {"PK": f"RUN#{clean_id}", "SK": "META"}
+
+
+def sim_cycle_artifact_key(run_id: str, cycle_index: int, artifact_suffix: str) -> dict[str, str]:
+    """Return PK/SK key for a cycle-scoped output item under RUN#<run_id>."""
+    clean_id = validate_opaque_id(run_id, "run_id")
+    if isinstance(cycle_index, bool) or not isinstance(cycle_index, int) or cycle_index < 1 or cycle_index > 99:
+        raise ContractValidationError("INVALID_CYCLE_INDEX", "cycle_index must be 1..99.")
+    clean_suffix = artifact_suffix.strip()
+    if not clean_suffix:
+        raise ContractValidationError("INVALID_IDENTIFIER", "artifact_suffix must be non-empty.")
+    return {"PK": f"RUN#{clean_id}", "SK": f"CYCLE#{cycle_index:02d}#{clean_suffix}"}
+
+
+def sim_index_key(started_at: str, run_id: str) -> dict[str, str]:
+    """Return PK/SK key for chronological operator listing of simulation runs."""
+    clean_ts = normalize_utc_iso8601(started_at)
+    clean_id = validate_opaque_id(run_id, "run_id")
+    return {"PK": SIMULATION_INDEX_PK, "SK": f"{clean_ts}#{clean_id}"}
+
+
+def incident_fingerprint_key(fingerprint: str) -> dict[str, str]:
+    """Return PK/SK key for deduplicated multi-incident signature evidence."""
+    clean_fp = validate_opaque_id(fingerprint, "incident_fingerprint")
+    return {"PK": f"FINGERPRINT#{clean_fp}", "SK": "META"}
+
+
+def validated_playbook_key(playbook_id: str) -> dict[str, str]:
+    """Return PK/SK key for validated historical simulation-only improvement playbooks."""
+    clean_pb = validate_opaque_id(playbook_id, "playbook_id")
+    return {"PK": VALIDATED_PLAYBOOK_PK, "SK": clean_pb}
+
+
+def journey_code_index_key(code_hash: str) -> dict[str, str]:
+    """Return PK/SK key mapping a passenger Journey Access Code hash to a run_id."""
+    clean_hash = code_hash.strip().lower() if isinstance(code_hash, str) else ""
+    if len(clean_hash) < 32:
+        raise ContractValidationError("INVALID_JOURNEY_CODE_HASH", "code_hash must be a valid hex digest.")
+    return {"PK": f"INDEX#JOURNEY_CODE#{clean_hash}", "SK": "RUN"}
+
+
+def passenger_journey_key(passenger_sub: str, run_id: str) -> dict[str, str]:
+    """Return isolated per-passenger PK/SK key strictly scoped by Cognito sub."""
+    clean_sub = passenger_sub.strip() if isinstance(passenger_sub, str) else ""
+    if not clean_sub or "#" in clean_sub or len(clean_sub) > 128:
+        raise ContractValidationError("INVALID_PASSENGER_SUB", "Invalid Cognito passenger subject.")
+    clean_run = validate_opaque_id(run_id, "run_id")
+    return {"PK": f"PASSENGER#{clean_sub}", "SK": f"JOURNEY#{clean_run}"}
+
+
+def operator_code_challenge_key(challenge_id: str = "CURRENT") -> dict[str, str]:
+    """Return PK/SK key for hashed single-use 128-bit Command Center access code."""
+    clean_id = validate_opaque_id(challenge_id, "challenge_id")
+    return {"PK": f"{OPERATOR_CODE_PK_PREFIX}{clean_id}", "SK": "ACTIVE"}
+
+
+def daily_quota_key(utc_date: str) -> dict[str, str]:
+    """Return PK/SK key for cumulative daily run/cycle/AI cap enforcement (YYYY-MM-DD)."""
+    clean_date = utc_date.strip() if isinstance(utc_date, str) else ""
+    if len(clean_date) != 10 or clean_date[4] != "-" or clean_date[7] != "-":
+        raise ContractValidationError("INVALID_QUOTA_DATE", "utc_date must be YYYY-MM-DD.")
+    return {"PK": f"QUOTA#DAILY#{clean_date}", "SK": "LIMITS"}
+
+
+def monthly_quota_key(utc_month: str) -> dict[str, str]:
+    """Return PK/SK key for cumulative monthly cycle/AI cap enforcement (YYYY-MM)."""
+    clean_month = utc_month.strip() if isinstance(utc_month, str) else ""
+    if len(clean_month) != 7 or clean_month[4] != "-":
+        raise ContractValidationError("INVALID_QUOTA_MONTH", "utc_month must be YYYY-MM.")
+    return {"PK": f"QUOTA#MONTHLY#{clean_month}", "SK": "LIMITS"}

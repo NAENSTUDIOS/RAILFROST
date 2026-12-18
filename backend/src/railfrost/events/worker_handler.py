@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 import time
 from typing import Any
 
@@ -493,52 +494,167 @@ def _execute_validated_event(
     }
 
 
+def _extract_eventbridge_dlq_metadata(
+    record: SQSRecord,
+) -> tuple[str | None, dict[str, str]]:
+    """Extract sanitized EventBridge DeadLetterConfig SQS message attributes if present."""
+    attrs = getattr(record, "message_attributes", None)
+    if not isinstance(attrs, Mapping) or not attrs:
+        return None, {}
+
+    extracted: dict[str, str] = {}
+    for attr_name in ("ERROR_CODE", "ERROR_MESSAGE", "RULE_ARN", "TARGET_ARN"):
+        raw_val = attrs.get(attr_name)
+        if raw_val is None:
+            continue
+        str_val = getattr(raw_val, "string_value", None)
+        if str_val is None and isinstance(raw_val, Mapping):
+            str_val = raw_val.get("stringValue") or raw_val.get("StringValue")
+        if isinstance(str_val, str) and str_val.strip():
+            limit = 200 if attr_name == "ERROR_MESSAGE" else 160
+            extracted[attr_name.lower()] = str_val.strip()[:limit]
+
+    if not extracted:
+        return None, {}
+
+    assert_no_forbidden_pii(extracted, "eventbridge_dlq_attributes")
+    raw_err_code = extracted.get("error_code", "")
+    normalized_code = re.sub(r"[^A-Z0-9_]+", "_", raw_err_code.upper()).strip("_")
+    reason_code = (
+        f"EVENTBRIDGE_TARGET_{normalized_code[:32]}"
+        if normalized_code
+        else "EVENTBRIDGE_TARGET_DELIVERY_FAILED"
+    )
+    return reason_code, extracted
+
+
+def _parse_simulation_cycle_dlq_payload(raw_obj: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate and extract sanitized metadata for a dead-lettered simulation-cycle SQS payload."""
+    assert_no_forbidden_pii(raw_obj, "simulation_cycle_dlq")
+    run_id = validate_opaque_id(str(raw_obj.get("run_id") or raw_obj.get("runId") or ""), "run_id")
+    cycle_event_id = validate_opaque_id(
+        str(raw_obj.get("cycle_event_id") or raw_obj.get("eventId") or ""), "cycle_event_id"
+    )
+    raw_idx = raw_obj.get("cycle_index", raw_obj.get("cycleNumber"))
+    if isinstance(raw_idx, bool) or not isinstance(raw_idx, int) or raw_idx < 1 or raw_idx > 99:
+        raise ContractValidationError("INVALID_CYCLE_INDEX", "cycle_index must be 1..99.")
+    raw_sv = raw_obj.get("state_version", raw_obj.get("stateVersion"))
+    state_version: int | None = None
+    if raw_sv is not None and not isinstance(raw_sv, bool) and isinstance(raw_sv, int) and raw_sv >= 1:
+        state_version = raw_sv
+    raw_occ = raw_obj.get("occurredAt") or raw_obj.get("occurred_at")
+    occurred_at = normalize_utc_iso8601(str(raw_occ)) if isinstance(raw_occ, str) and raw_occ.strip() else None
+    return {
+        "run_id": run_id,
+        "cycle_event_id": cycle_event_id,
+        "cycle_index": raw_idx,
+        "state_version": state_version,
+        "occurred_at": occurred_at,
+    }
+
+
 def _process_dlq_record(
     record: SQSRecord,
     *,
     runtime: WorkerRuntime,
 ) -> dict[str, Any]:
-    """Observe a dead-lettered message reliably, archive to INDEX#DLQ, and finalize FAILED state."""
+    """Observe a dead-lettered message reliably with explicit Scenario vs Simulation-Cycle vs Malformed classification."""
     receive_count = _parse_receive_count(record)
+    eb_reason_code, eb_metadata = _extract_eventbridge_dlq_metadata(record)
+    now_utc = normalize_utc_iso8601(runtime.now_fn())
+
+    # 1. Inspect raw JSON structure to distinguish Scenario EventBridge vs Simulation Cycle vs Malformed
+    raw_obj: Any = None
+    json_error_code: str | None = None
+    try:
+        raw_obj = json.loads(record.body)
+        if isinstance(raw_obj, Mapping):
+            assert_no_forbidden_pii(raw_obj)
+        else:
+            json_error_code = "INVALID_EVENT_ENVELOPE"
+    except RailfrostError as exc:
+        json_error_code = exc.error_code
+    except (TypeError, ValueError):
+        json_error_code = "INVALID_SQS_JSON_BODY"
+
+    # 2. Simulation-Cycle DLQ classification (distinct SIMULATION_CYCLE_DLQ diagnostic record, zero scenario mutation)
+    if (
+        json_error_code is None
+        and isinstance(raw_obj, Mapping)
+        and ("run_id" in raw_obj or "runId" in raw_obj)
+        and any(k in raw_obj for k in ("cycle_event_id", "eventId", "cycle_index", "cycleNumber"))
+        and raw_obj.get("source") != EVENT_SOURCE_COMMAND
+    ):
+        try:
+            sim_meta = _parse_simulation_cycle_dlq_payload(raw_obj)
+            reason_code = eb_reason_code or "SIMULATION_CYCLE_DLQ_EXHAUSTED"
+            runtime.repo.record_simulation_cycle_dlq_failure(
+                run_id=sim_meta["run_id"],
+                cycle_event_id=sim_meta["cycle_event_id"],
+                cycle_index=sim_meta["cycle_index"],
+                message_id=record.message_id,
+                receive_count=receive_count,
+                reason_code=reason_code,
+                now_utc=now_utc,
+                state_version=sim_meta["state_version"],
+                occurred_at=sim_meta["occurred_at"],
+            )
+            logger.error(
+                "Simulation-cycle DLQ message archived distinctly",
+                extra={
+                    "stage": PipelineStage.SQS_DLQ_ARCHIVED.value,
+                    "dlq_classification": "SIMULATION_CYCLE_DLQ",
+                    "run_id": sim_meta["run_id"],
+                    "cycle_event_id": sim_meta["cycle_event_id"],
+                    "cycle_index": sim_meta["cycle_index"],
+                    "message_id": record.message_id,
+                    "receive_count": receive_count,
+                    "failure_reason_code": reason_code,
+                },
+            )
+            metrics.add_metric(name="ScenarioDlqExhausted", unit=MetricUnit.Count, value=1)
+            return {
+                "dlq_archived": True,
+                "dlq_classification": "SIMULATION_CYCLE_DLQ",
+                "dlq_origin": "SIMULATION_CYCLE_SQS_REDRIVE",
+                "run_id": sim_meta["run_id"],
+                "cycle_event_id": sim_meta["cycle_event_id"],
+                "cycle_index": sim_meta["cycle_index"],
+                "message_id": record.message_id,
+                "receive_count": receive_count,
+            }
+        except RailfrostError as exc:
+            json_error_code = exc.error_code
+
+    # 3. Scenario EventBridge DLQ or Malformed quarantine
     scenario_id: str | None = None
     event_id = ""
     occurred_at: str | None = None
-    reason_code = "SQS_DLQ_EXHAUSTED"
+    expected_input_hash: str | None = None
+    dlq_origin = "EVENTBRIDGE_TARGET_DELIVERY" if eb_metadata else "SQS_WORKER_REDRIVE"
+    reason_code = eb_reason_code or (f"DLQ_{json_error_code}" if json_error_code else "SQS_DLQ_EXHAUSTED")
+    dlq_classification = "MALFORMED_DLQ" if json_error_code else "SCENARIO_DLQ"
 
-    try:
-        envelope = parse_sqs_eventbridge_envelope(
-            record.body,
-            expected_dataset_version=runtime.expected_dataset_version,
-            expected_engine_bundle_version=runtime.expected_engine_bundle_version,
-        )
-        detail = envelope["detail"]
-        scenario_id = detail["scenario_id"]
-        event_id = detail["event_id"]
-        occurred_at = detail["occurred_at"]
-    except RailfrostError as exc:
-        # Even malformed/poison DLQ payloads must be safely archived without PII or infinite DLQ spin.
-        reason_code = f"DLQ_{exc.error_code}"
+    if json_error_code is None:
         try:
-            raw_json = json.loads(record.body)
-            if isinstance(raw_json, Mapping):
-                assert_no_forbidden_pii(raw_json)
-                raw_detail = raw_json.get("detail")
-                if isinstance(raw_detail, Mapping):
-                    if isinstance(raw_detail.get("scenario_id"), str):
-                        scenario_id = validate_opaque_id(
-                            raw_detail["scenario_id"], field_name="scenario_id"
-                        )
-                    if isinstance(raw_detail.get("event_id"), str):
-                        event_id = validate_opaque_id(
-                            raw_detail["event_id"], field_name="event_id"
-                        )
-                    if isinstance(raw_detail.get("occurred_at"), str):
-                        occurred_at = normalize_utc_iso8601(raw_detail["occurred_at"])
-        except Exception:
+            envelope = parse_sqs_eventbridge_envelope(
+                record.body,
+                expected_dataset_version=runtime.expected_dataset_version,
+                expected_engine_bundle_version=runtime.expected_engine_bundle_version,
+            )
+            detail = envelope["detail"]
+            scenario_id = detail["scenario_id"]
+            event_id = detail["event_id"]
+            occurred_at = detail["occurred_at"]
+            expected_input_hash = detail["input_hash"]
+        except RailfrostError as exc:
+            if not eb_reason_code:
+                reason_code = f"DLQ_{exc.error_code}"
+            dlq_classification = "MALFORMED_DLQ"
             scenario_id = None
             occurred_at = None
+            expected_input_hash = None
 
-    now_utc = normalize_utc_iso8601(runtime.now_fn())
     runtime.repo.mark_worker_dlq_exhausted(
         scenario_id=scenario_id,
         occurred_at=occurred_at,
@@ -547,21 +663,28 @@ def _process_dlq_record(
         receive_count=receive_count,
         reason_code=reason_code,
         now_utc=now_utc,
+        dlq_origin=dlq_origin,
+        eventbridge_failure=eb_metadata or None,
+        expected_input_hash=expected_input_hash,
     )
     logger.error(
         "DLQ exhausted message observed and archived",
         extra={
             "stage": PipelineStage.SQS_DLQ_ARCHIVED.value,
+            "dlq_classification": dlq_classification,
             "scenario_id": scenario_id or "UNKNOWN",
             "event_id": event_id or "UNKNOWN",
             "message_id": record.message_id,
             "receive_count": receive_count,
+            "dlq_origin": dlq_origin,
             "failure_reason_code": reason_code,
         },
     )
     metrics.add_metric(name="ScenarioDlqExhausted", unit=MetricUnit.Count, value=1)
     return {
         "dlq_archived": True,
+        "dlq_classification": dlq_classification,
+        "dlq_origin": dlq_origin,
         "scenario_id": scenario_id or "UNKNOWN",
         "message_id": record.message_id,
         "receive_count": receive_count,

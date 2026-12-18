@@ -6,9 +6,12 @@
     "EnableSnsDispatch": "false",
     "LogRetentionDays": "7",
     "EphemeralTtlDays": "7",
-    "AllowedCorsOrigins": "https://<REPLACE_WITH_AMPLIFY_APP_ORIGIN>,http://localhost:5173"
+    "AllowedCorsOrigins": "https://railfrost.amplify.app",
+    "DesignatedOperatorUsername": "railfrost-command-operator",
+    "BedrockModelId": "apac.amazon.nova-lite-v1:0",
+    "EnableSageMakerEndpoint": "false"
   },
   "Region": "ap-south-1",
   "DeploymentAuthorized": false,
-  "Notes": "Template with placeholder Amplify HTTPS origin. Never place AWS credentials, account IDs, or Cognito client secrets here."
+  "Notes": "Preserves live Amplify HTTPS origin (https://railfrost.amplify.app) from existing railfrost-demo stack so future v3 updates never regress CORS back to localhost. Governance note: DeploymentAuthorized and Region are documentation metadata ONLY (NOT enforced CloudFormation/SAM template parameters). Never place AWS credentials, account IDs, or Cognito secrets here."
 }

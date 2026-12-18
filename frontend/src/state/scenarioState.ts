@@ -9,7 +9,7 @@ import {
   type ScenarioStatusResponse,
 } from "../api/contracts";
 
-export type ViewMode = "split" | "passenger" | "operations";
+export type ViewMode = "split" | "passenger" | "operations" | "ai" | "studio";
 
 export type TelemetryVisualStatus =
   | "REQUESTED"

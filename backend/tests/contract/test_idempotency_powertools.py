@@ -80,7 +80,20 @@ class TestPowertoolsIdempotency(unittest.TestCase):
     def _submit_scenario_and_get_sqs_event(self, delay: float = 45.0) -> tuple[str, dict]:
         api_event = {
             "rawPath": "/v1/scenarios",
-            "requestContext": {"http": {"method": "POST", "path": "/v1/scenarios"}},
+            "requestContext": {
+                "http": {"method": "POST", "path": "/v1/scenarios"},
+                "authorizer": {
+                    "jwt": {
+                        "claims": {
+                            "sub": "op-sub-1",
+                            "cognito:username": "railfrost-command-operator",
+                            "aud": "operator-command-client",
+                            "token_use": "id",
+                            "cognito:groups": ["operator"],
+                        }
+                    }
+                },
+            },
             "headers": {"content-type": "application/json"},
             "body": json.dumps(
                 {

@@ -22,14 +22,24 @@ frontend/dist/
 frontend/.vite/
 *.tsbuildinfo
 
-# Environment & Secrets
+# Environment, Credentials & Local AWS State
 .env
 .env.local
 .env.*.local
+.aws/
 *.pem
 *.key
 *.crt
 aws-exports.js
+amplifyconfiguration.json
+amplify_outputs.json
+infrastructure/parameters/*.local.json
+
+# Local Databases & Logs
+*.db
+*.sqlite
+*.sqlite3
+*.log
 
 # AWS SAM
 .aws-sam/

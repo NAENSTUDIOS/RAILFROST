@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RailfrostApiClient } from "../src/api/client";
 import {
   CognitoOperatorAuthClient,
+  isAuthorizedOperatorSession,
   parseCognitoGroups,
   sessionFromIdToken,
 } from "../src/api/cognitoAuth";
@@ -19,6 +20,40 @@ function makeFakeJwt(payload: Record<string, unknown>): string {
   const encode = (obj: Record<string, unknown>) =>
     btoa(JSON.stringify(obj)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return `${encode({ alg: "RS256", typ: "JWT" })}.${encode(payload)}.sig`;
+}
+
+function makeMockAuthClient(
+  getToken: () => string,
+  authFlow: "ALLOW_CUSTOM_AUTH" | "ALLOW_USER_SRP_AUTH" = "ALLOW_CUSTOM_AUTH"
+): CognitoOperatorAuthClient {
+  return {
+    getConfigSummary: () => ({
+      region: "ap-south-1",
+      configured: true,
+      codeAuthConfigured: true,
+      designatedOperatorUsername: "railfrost-command-operator",
+      commandClientId: "operator-command-client",
+    }),
+    isConfigured: () => true,
+    isCodeAuthConfigured: () => true,
+    signIn: vi.fn(async () => ({
+      kind: "AUTHENTICATED" as const,
+      session: sessionFromIdToken(getToken(), authFlow),
+    })),
+    redeemAccessCode: vi.fn(async () => sessionFromIdToken(getToken(), authFlow)),
+    completeNewPassword: vi.fn(),
+    signOut: vi.fn(),
+  } as unknown as CognitoOperatorAuthClient;
+}
+
+async function signInOperatorCode(accessCode = "AAAA-BBBB-CCCC-DDDD-1111-2222-3333-4444") {
+  fireEvent.change(screen.getByLabelText(/Command Center Access Code/i), {
+    target: { value: accessCode },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Unlock Command Center/i }));
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: /Sign Out/i })).toBeInTheDocument();
+  });
 }
 
 function buildScenarioResponse(overrides: Partial<ScenarioStatusResponse> = {}): ScenarioStatusResponse {
@@ -234,11 +269,71 @@ function buildScenarioResponse(overrides: Partial<ScenarioStatusResponse> = {}):
   };
 }
 
-describe("Cognito JWT group parsing", () => {
-  it("extracts operator role cleanly and rejects missing subject claim", () => {
+describe("Cognito JWT group & designated operator session parsing", () => {
+  it("extracts operator role cleanly, enforces CUSTOM_AUTH + designated username + command client, and rejects invalid sessions", () => {
     expect(parseCognitoGroups("[operator viewer]")).toEqual(["operator", "viewer"]);
-    const opToken = makeFakeJwt({ sub: "op-1", "cognito:groups": ["operator"] });
-    expect(sessionFromIdToken(opToken).hasOperatorRole).toBe(true);
+    const opToken = makeFakeJwt({
+      sub: "op-1",
+      "cognito:username": "railfrost-command-operator",
+      aud: "operator-command-client",
+      "cognito:groups": ["operator"],
+    });
+    const customSession = sessionFromIdToken(opToken, "ALLOW_CUSTOM_AUTH");
+    expect(customSession.hasOperatorRole).toBe(true);
+    expect(
+      isAuthorizedOperatorSession(
+        customSession,
+        "railfrost-command-operator",
+        "operator-command-client"
+      )
+    ).toBe(true);
+
+    // Legacy SRP session rejected even with operator group
+    const srpSession = sessionFromIdToken(opToken, "ALLOW_USER_SRP_AUTH");
+    expect(
+      isAuthorizedOperatorSession(
+        srpSession,
+        "railfrost-command-operator",
+        "operator-command-client"
+      )
+    ).toBe(false);
+
+    // Wrong username rejected
+    const wrongUserSession = sessionFromIdToken(
+      makeFakeJwt({
+        sub: "op-2",
+        "cognito:username": "wrong-user",
+        aud: "operator-command-client",
+        "cognito:groups": ["operator"],
+      }),
+      "ALLOW_CUSTOM_AUTH"
+    );
+    expect(
+      isAuthorizedOperatorSession(
+        wrongUserSession,
+        "railfrost-command-operator",
+        "operator-command-client"
+      )
+    ).toBe(false);
+
+    // Wrong client audience rejected
+    const legacyClientSession = sessionFromIdToken(
+      makeFakeJwt({
+        sub: "op-1",
+        "cognito:username": "railfrost-command-operator",
+        aud: "legacy-srp-client",
+        "cognito:groups": ["operator"],
+      }),
+      "ALLOW_CUSTOM_AUTH"
+    );
+    expect(
+      isAuthorizedOperatorSession(
+        legacyClientSession,
+        "railfrost-command-operator",
+        "operator-command-client"
+      )
+    ).toBe(false);
+
     const viewerToken = makeFakeJwt({ sub: "v-1", "cognito:groups": "viewer" });
     expect(sessionFromIdToken(viewerToken).hasOperatorRole).toBe(false);
     expect(() => sessionFromIdToken("bad.jwt")).toThrow();
@@ -246,11 +341,190 @@ describe("Cognito JWT group parsing", () => {
 });
 
 describe("RAILFROST full UI workflows", () => {
-  it("submits scenario, polls ACCEPTED -> COMPLETE, renders engines, UNKNOWNs, AT_RISK & provenance", async () => {
+  it("rejects anonymous, non-operator, wrong-username, and legacy SRP scenario submissions while accepting designated Command Center operator and preserving Operations fail-closed", async () => {
+    const authHeadersSeen: { post?: string; get?: string } = {};
+    let postCalls = 0;
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      if (url.endsWith("/v1/scenarios") && init?.method === "POST") {
+        postCalls += 1;
+        authHeadersSeen.post = headers.Authorization;
+        return new Response(
+          JSON.stringify({
+            scenario_id: "scn_ui_001",
+            state: "ACCEPTED",
+            event_id: "evt_ui_001",
+            eventbridge_event_id: "eb-1",
+            pipeline_telemetry: [
+              { stage: "COMMAND_ACCEPTED", timestamp: "2026-12-17T03:05:00Z", status: "SUCCEEDED" },
+            ],
+            ...buildScenarioResponse().provenance,
+            provenance: buildScenarioResponse().provenance,
+          }),
+          { status: 202 }
+        );
+      }
+      if (url.includes("/v1/scenarios/scn_ui_001")) {
+        authHeadersSeen.get = headers.Authorization;
+        return new Response(JSON.stringify(buildScenarioResponse()), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    };
+
+    const nonOperatorToken = makeFakeJwt({
+      sub: "provisioned-viewer-1",
+      "cognito:username": "provisioned-viewer-1",
+      aud: "operator-command-client",
+      "cognito:groups": [],
+    });
+    const wrongUserToken = makeFakeJwt({
+      sub: "op-other",
+      "cognito:username": "other-operator",
+      aud: "operator-command-client",
+      "cognito:groups": ["operator"],
+    });
+    const designatedOpToken = makeFakeJwt({
+      sub: "op-designated-1",
+      "cognito:username": "railfrost-command-operator",
+      aud: "operator-command-client",
+      "cognito:groups": ["operator"],
+    });
+
+    let activeMockToken = nonOperatorToken;
+    const api = new RailfrostApiClient({ baseUrl: "https://api.railfrost.invalid", fetchImpl: mockFetch });
+    const auth = makeMockAuthClient(() => activeMockToken);
+
+    render(<App apiClient={api} authClient={auth} pollIntervalMs={50} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+
+    // 1. Anonymous submission blocked visibly with 401 notice (never silently fails)
+    expect(
+      screen.getByText(/Unlock the Command Center with a designated operator access code above/i)
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Run Scenario via AWS Pipeline/i }));
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(/Cognito Sign-In Required/i);
+      expect(alert).toHaveTextContent(/AUTHENTICATION_REQUIRED/i);
+    });
+    expect(postCalls).toBe(0);
+
+    // 2. Provisioned non-operator user rejected for scenario submission AND Operations Command stays fail-closed
+    await signInOperatorCode();
+    expect(screen.getByText(/403 Forbidden \(Fail-Closed\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Run Scenario via AWS Pipeline/i }));
+    await waitFor(() => {
+      expect(screen.getAllByText(/Operator Permission Required/i).length).toBeGreaterThanOrEqual(1);
+    });
+    expect(postCalls).toBe(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    expect(screen.getByText(/403 Forbidden \(Fail-Closed\)/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Refresh Operator Overview/i })).not.toBeInTheDocument();
+
+    // 3. Wrong username with operator group rejected
+    fireEvent.click(screen.getByRole("button", { name: /Sign Out/i }));
+    activeMockToken = wrongUserToken;
+    await signInOperatorCode();
+    expect(screen.getByText(/403 Forbidden \(Fail-Closed\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Run Scenario via AWS Pipeline/i }));
+    await waitFor(() => {
+      expect(screen.getAllByText(/Operator Permission Required/i).length).toBeGreaterThanOrEqual(1);
+    });
+    expect(postCalls).toBe(0);
+
+    // 4. Designated Command Center operator (CUSTOM_AUTH + OperatorCommandClient + 'operator') accepted
+    fireEvent.click(screen.getByRole("button", { name: /Sign Out/i }));
+    activeMockToken = designatedOpToken;
+    await signInOperatorCode();
+    fireEvent.click(screen.getByRole("button", { name: /Run Scenario via AWS Pipeline/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/NOT_DISPATCHED_POLICY_ONLY/i).length).toBeGreaterThanOrEqual(1);
+    });
+    expect(postCalls).toBe(1);
+    expect(authHeadersSeen.post).toBe(`Bearer ${designatedOpToken}`);
+    expect(authHeadersSeen.get).toBeUndefined();
+  });
+
+  it("enforces backend 403 independently when non-operator token is sent directly to POST /v1/scenarios", async () => {
+    const backend403Fetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "OPERATOR_GROUP_REQUIRED",
+            message: "Authenticated account does not belong to the 'operator' group.",
+          },
+        }),
+        { status: 403, headers: { "Content-Type": "application/json" } }
+      );
+    const directClient = new RailfrostApiClient({
+      baseUrl: "https://api.railfrost.invalid",
+      fetchImpl: backend403Fetch,
+    });
+    await expect(
+      directClient.createScenario(
+        {
+          corridor_id: "DEMO-FOG-CORRIDOR-1",
+          origin_node_id: "NODE-PF-1",
+          destination_node_id: "NODE-PF-2",
+          passenger_routing_preferences: {
+            step_free_required: true,
+            avoid_crowded_zones: true,
+          },
+          disruption: {
+            disruption_type: "DENSE_WINTER_FOG",
+            severity: "HIGH",
+            seed_delay_minutes: 30,
+            origin_station_id: "DEMO-STN-01",
+            affected_service_id: "DEMO-SVC-101",
+          },
+        },
+        { idToken: makeFakeJwt({ sub: "non-op-1", "cognito:groups": [] }) }
+      )
+    ).rejects.toMatchObject({ statusCode: 403, errorCode: "OPERATOR_GROUP_REQUIRED" });
+
+    // Legacy SRP session (ALLOW_USER_SRP_AUTH) in UI also fails closed cleanly on submission and Operations
+    let srpPostCalls = 0;
+    const srpApi = new RailfrostApiClient({
+      baseUrl: "https://api.railfrost.invalid",
+      fetchImpl: async (_input, init) => {
+        if (init?.method === "POST") srpPostCalls += 1;
+        return new Response("{}", { status: 403 });
+      },
+    });
+    const srpToken = makeFakeJwt({
+      sub: "op-designated-1",
+      "cognito:username": "railfrost-command-operator",
+      aud: "legacy-srp-client",
+      "cognito:groups": ["operator"],
+    });
+    const srpAuth = makeMockAuthClient(() => srpToken, "ALLOW_USER_SRP_AUTH");
+    render(<App apiClient={srpApi} authClient={srpAuth} pollIntervalMs={50} />);
+    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    await signInOperatorCode();
+    expect(screen.getByText(/403 Forbidden \(Fail-Closed\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Run Scenario via AWS Pipeline/i }));
+    await waitFor(() => {
+      expect(screen.getAllByText(/Operator Permission Required/i).length).toBeGreaterThanOrEqual(1);
+    });
+    expect(srpPostCalls).toBe(0);
+  });
+
+  it("submits designated-operator scenario, polls ACCEPTED -> COMPLETE, renders engines, UNKNOWNs, AT_RISK & provenance", async () => {
     let getCount = 0;
+    const operatorToken = makeFakeJwt({
+      sub: "op-designated-1",
+      "cognito:username": "railfrost-command-operator",
+      aud: "operator-command-client",
+      "cognito:groups": ["operator"],
+    });
     const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
       if (url.endsWith("/v1/scenarios") && init?.method === "POST") {
+        expect((init?.headers as Record<string, string>)?.Authorization).toBe(`Bearer ${operatorToken}`);
         return new Response(
           JSON.stringify({
             scenario_id: "scn_ui_001",
@@ -289,9 +563,11 @@ describe("RAILFROST full UI workflows", () => {
     };
 
     const api = new RailfrostApiClient({ baseUrl: "https://api.railfrost.invalid", fetchImpl: mockFetch });
-    const auth = new CognitoOperatorAuthClient({ userPoolId: "", clientId: "", region: "ap-south-1" });
+    const auth = makeMockAuthClient(() => operatorToken);
 
     render(<App apiClient={api} authClient={auth} pollIntervalMs={50} />);
+    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    await signInOperatorCode();
 
     fireEvent.click(screen.getByRole("button", { name: /Run Scenario via AWS Pipeline/i }));
 
@@ -322,6 +598,12 @@ describe("RAILFROST full UI workflows", () => {
     staleScenario.bundle!.engines.alert_gate.result.decision = "SUPPRESS";
     staleScenario.bundle!.engines.alert_gate.result.overall_freshness_status = "STALE";
 
+    const operatorToken = makeFakeJwt({
+      sub: "op-2",
+      "cognito:username": "railfrost-command-operator",
+      aud: "operator-command-client",
+      "cognito:groups": ["operator"],
+    });
     const api = new RailfrostApiClient({
       baseUrl: "https://api.railfrost.invalid",
       fetchImpl: async (_input, init) => {
@@ -331,29 +613,48 @@ describe("RAILFROST full UI workflows", () => {
         return new Response(JSON.stringify(staleScenario), { status: 200 });
       },
     });
-    const auth = new CognitoOperatorAuthClient({ userPoolId: "", clientId: "", region: "ap-south-1" });
+    const auth = makeMockAuthClient(() => operatorToken);
 
     render(<App apiClient={api} authClient={auth} pollIntervalMs={50} />);
+    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    await signInOperatorCode();
     fireEvent.click(screen.getByRole("button", { name: /Run Scenario via AWS Pipeline/i }));
     await waitFor(() => expect(screen.getAllByText(/SUPPRESS/i).length).toBeGreaterThanOrEqual(1));
 
     fireEvent.click(screen.getByRole("button", { name: "Passenger Mobile" }));
-    expect(screen.getByText(/Advisory Withheld \(SUPPRESS\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Stale Telemetry Warning/i)).toBeInTheDocument();
+    expect(screen.getByText(/Guidance Withheld/i)).toBeInTheDocument();
+    expect(screen.getByText(/Outdated timetable data:/i)).toBeInTheDocument();
+    expect(screen.queryByText(/\bSUPPRESS\b/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/NOT_DISPATCHED_POLICY_ONLY/)).not.toBeInTheDocument();
   });
 
   it("enforces fail-closed Cognito operator auth and supports DLQ view, duplicate replay, and failed recovery", async () => {
     const viewerJwt = makeFakeJwt({ sub: "v-1", "cognito:groups": ["viewer"] });
-    const operatorJwt = makeFakeJwt({ sub: "op-1", "cognito:groups": ["operator"] });
+    const operatorJwt = makeFakeJwt({
+      sub: "op-1",
+      "cognito:username": "railfrost-command-operator",
+      aud: "operator-command-client",
+      "cognito:groups": ["operator"],
+    });
 
     let currentRole = "viewer";
     const mockAuth = {
-      getConfigSummary: () => ({ region: "ap-south-1", configured: true }),
+      getConfigSummary: () => ({
+        region: "ap-south-1",
+        configured: true,
+        codeAuthConfigured: true,
+        designatedOperatorUsername: "railfrost-command-operator",
+        commandClientId: "operator-command-client",
+      }),
       isConfigured: () => true,
+      isCodeAuthConfigured: () => true,
       signIn: vi.fn(async () => ({
         kind: "AUTHENTICATED" as const,
         session: sessionFromIdToken(currentRole === "operator" ? operatorJwt : viewerJwt),
       })),
+      redeemAccessCode: vi.fn(async () =>
+        sessionFromIdToken(currentRole === "operator" ? operatorJwt : viewerJwt, "ALLOW_CUSTOM_AUTH")
+      ),
       completeNewPassword: vi.fn(),
       signOut: vi.fn(),
     } as unknown as CognitoOperatorAuthClient;
@@ -401,6 +702,7 @@ describe("RAILFROST full UI workflows", () => {
                   message_id: "dlq-msg-99",
                   receive_count: 3,
                   reason_code: "SQS_DLQ_EXHAUSTED",
+                  dlq_origin: "SQS_WORKER_REDRIVE",
                   archived_at: "2026-12-17T03:08:00Z",
                 },
               ],
@@ -467,22 +769,27 @@ describe("RAILFROST full UI workflows", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
 
-    // Attempt viewer sign-in -> fail closed 403 UI
-    fireEvent.change(screen.getByLabelText(/Operator Username/i), { target: { value: "guest-viewer" } });
-    fireEvent.change(screen.getByLabelText(/Password \(SRP Auth\)/i), { target: { value: "Pass123!" } });
-    fireEvent.click(screen.getByRole("button", { name: /Sign In to Operator Command/i }));
+    // Command Center strictly uses Access Code only — zero email/username/password inputs
+    expect(screen.queryByLabelText(/Email|Password|Operator Username/i)).not.toBeInTheDocument();
+
+    // Attempt viewer code redemption -> fail closed 403 UI
+    fireEvent.change(screen.getByLabelText(/Command Center Access Code/i), {
+      target: { value: "AAAA-BBBB-CCCC-DDDD-1111-2222-3333-4444" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Unlock Command Center/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/403 Forbidden \(Fail-Closed\)/i)).toBeInTheDocument();
     });
     expect(screen.queryByRole("button", { name: /Refresh Operator Overview/i })).not.toBeInTheDocument();
 
-    // Sign out and sign in as 'operator'
+    // Sign out and unlock as 'operator' via one-time 128-bit code
     fireEvent.click(screen.getByRole("button", { name: "Sign Out" }));
     currentRole = "operator";
-    fireEvent.change(screen.getByLabelText(/Operator Username/i), { target: { value: "ops-lead" } });
-    fireEvent.change(screen.getByLabelText(/Password \(SRP Auth\)/i), { target: { value: "Pass123!" } });
-    fireEvent.click(screen.getByRole("button", { name: /Sign In to Operator Command/i }));
+    fireEvent.change(screen.getByLabelText(/Command Center Access Code/i), {
+      target: { value: "9999-8888-7777-6666-5555-4444-3333-2222" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Unlock Command Center/i }));
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /Refresh Operator Overview/i })).toBeInTheDocument();
@@ -492,6 +799,7 @@ describe("RAILFROST full UI workflows", () => {
     await waitFor(() => {
       expect(screen.getByText(/DLQ EXHAUSTED \(1\)/i)).toBeInTheDocument();
     });
+    expect(screen.getByText(/SQS_WORKER_REDRIVE/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Inspect scn_dlq_fail_01/i }));
     await waitFor(() => {
@@ -566,10 +874,18 @@ describe("RAILFROST full UI workflows", () => {
       return new Response(JSON.stringify(retryScenario), { status: 200 });
     };
 
+    const operatorToken = makeFakeJwt({
+      sub: "op-retry",
+      "cognito:username": "railfrost-command-operator",
+      aud: "operator-command-client",
+      "cognito:groups": ["operator"],
+    });
     const api = new RailfrostApiClient({ baseUrl: "https://api.railfrost.invalid", fetchImpl: mockFetch });
-    const auth = new CognitoOperatorAuthClient({ userPoolId: "", clientId: "", region: "ap-south-1" });
+    const auth = makeMockAuthClient(() => operatorToken);
 
     render(<App apiClient={api} authClient={auth} pollIntervalMs={50} />);
+    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    await signInOperatorCode();
 
     const delayInput = screen.getByLabelText(/Seed Delay at DEMO-STN-01/i);
     fireEvent.change(delayInput, { target: { value: "-5" } });
@@ -583,9 +899,9 @@ describe("RAILFROST full UI workflows", () => {
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
-      expect(screen.getByText(/Retrying \(SQS backoff\)/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Retrying \(SQS backoff\)/i).length).toBeGreaterThanOrEqual(1);
     });
-    expect(screen.getByText(/SQS Attempt 2\/3/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/SQS Attempt 2\/3/i).length).toBeGreaterThanOrEqual(1);
 
     const mobileTab = screen.getByRole("button", { name: "Passenger Mobile" });
     expect(mobileTab).not.toHaveAttribute("aria-current", "page");

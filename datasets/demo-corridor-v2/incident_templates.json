@@ -1,0 +1,288 @@
+{
+  "data_mode": "DEMO_DATA",
+  "dataset_version": "demo-corridor-v2",
+  "schema_version": "3.0.0",
+  "source_id": "demo-corridor-v2-templates",
+  "source_timestamp": "2026-12-17T03:00:00Z",
+  "corridor_id": "DEMO-CORRIDOR-V2",
+  "limitations": [
+    "20 approved bounded synthetic disruption templates only; AI Scenario Director may select only from these schema-validated templates and ranges."
+  ],
+  "templates": [
+    {
+      "template_id": "TPL-01",
+      "title": "Light Morning Mist — Nominal Trunk + Platform 2 Lift Verified",
+      "category": "WINTER_FOG",
+      "severity": "LOW",
+      "disruptions": [
+        {"disruption_type": "LIGHT_WINTER_MIST", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 10}
+      ],
+      "platform_surge": {"ZONE-PF-1": 0, "ZONE-PF-2": 0},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": false,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-02",
+      "title": "Dense Trunk Fog — AT_RISK Transfer + Platform 2 Lift UNKNOWN",
+      "category": "COMBINED_FOG_ACCESSIBILITY",
+      "severity": "HIGH",
+      "disruptions": [
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 45}
+      ],
+      "platform_surge": {"ZONE-PF-1": 20, "ZONE-PF-2": 10},
+      "lift_pf2_status": "UNKNOWN",
+      "include_unknown_annex": true,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-03",
+      "title": "Dual-Trunk Fog Wave (SVC-101 + SVC-301)",
+      "category": "MULTI_SERVICE_FOG",
+      "severity": "HIGH",
+      "disruptions": [
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 38},
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-301", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 32}
+      ],
+      "platform_surge": {"ZONE-PF-1": 45, "ZONE-PF-2": 15},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": false,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-04",
+      "title": "Platform 1 Crowd Surge + Moderate Fog",
+      "category": "CROWD_SURGE",
+      "severity": "MODERATE",
+      "disruptions": [
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-301", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 22}
+      ],
+      "platform_surge": {"ZONE-PF-1": 85, "ZONE-PF-2": 10},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": false,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-05",
+      "title": "Platform 2 Lift Outage (UNAVAILABLE) + Branch Delay",
+      "category": "ACCESSIBILITY_BLOCK",
+      "severity": "HIGH",
+      "disruptions": [
+        {"disruption_type": "CORRIDOR_VISIBILITY_DROP", "affected_service_id": "DEMO-SVC-501", "origin_station_id": "DEMO-STN-05", "seed_delay_minutes": 28}
+      ],
+      "platform_surge": {"ZONE-PF-1": 15, "ZONE-PF-2": 40},
+      "lift_pf2_status": "UNAVAILABLE",
+      "include_unknown_annex": false,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-06",
+      "title": "Platform 2 Lift Status UNKNOWN + Tight Connection",
+      "category": "UNKNOWN_FACILITY",
+      "severity": "MODERATE",
+      "disruptions": [
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 24}
+      ],
+      "platform_surge": {"ZONE-PF-1": 10, "ZONE-PF-2": 20},
+      "lift_pf2_status": "UNKNOWN",
+      "include_unknown_annex": true,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-07",
+      "title": "Stale Schedule Feed Safety Guard (>15 min old -> SUPPRESS)",
+      "category": "STALE_TELEMETRY",
+      "severity": "HIGH",
+      "disruptions": [
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 30}
+      ],
+      "platform_surge": {"ZONE-PF-1": 0, "ZONE-PF-2": 0},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": false,
+      "stale_telemetry": true
+    },
+    {
+      "template_id": "TPL-08",
+      "title": "Waiting Annex UNKNOWN Capacity + Platform 2 Peak Surge",
+      "category": "UNKNOWN_CAPACITY_SURGE",
+      "severity": "HIGH",
+      "disruptions": [
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-401", "origin_station_id": "DEMO-STN-02", "seed_delay_minutes": 35}
+      ],
+      "platform_surge": {"ZONE-PF-1": 25, "ZONE-PF-2": 78},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": true,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-09",
+      "title": "Five-Train Severe Winter Fog Cascade",
+      "category": "CORRIDOR_SEVERE",
+      "severity": "SEVERE",
+      "disruptions": [
+        {"disruption_type": "SEVERE_WINTER_FOG", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 65},
+        {"disruption_type": "SEVERE_WINTER_FOG", "affected_service_id": "DEMO-SVC-201", "origin_station_id": "DEMO-STN-03", "seed_delay_minutes": 18},
+        {"disruption_type": "SEVERE_WINTER_FOG", "affected_service_id": "DEMO-SVC-301", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 52},
+        {"disruption_type": "SEVERE_WINTER_FOG", "affected_service_id": "DEMO-SVC-401", "origin_station_id": "DEMO-STN-02", "seed_delay_minutes": 44},
+        {"disruption_type": "SEVERE_WINTER_FOG", "affected_service_id": "DEMO-SVC-501", "origin_station_id": "DEMO-STN-05", "seed_delay_minutes": 40}
+      ],
+      "platform_surge": {"ZONE-PF-1": 75, "ZONE-PF-2": 70},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": false,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-10",
+      "title": "Fog Belt Severe Visibility Caution (SVC-101 + SVC-401)",
+      "category": "MULTI_SERVICE_FOG",
+      "severity": "SEVERE",
+      "disruptions": [
+        {"disruption_type": "SEVERE_WINTER_FOG", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 58},
+        {"disruption_type": "CORRIDOR_VISIBILITY_DROP", "affected_service_id": "DEMO-SVC-401", "origin_station_id": "DEMO-STN-02", "seed_delay_minutes": 42}
+      ],
+      "platform_surge": {"ZONE-PF-1": 40, "ZONE-PF-2": 50},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": true,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-11",
+      "title": "Transfer Tight Boundary — 4 Minute Net Margin (TIGHT)",
+      "category": "TRANSFER_BOUNDARY",
+      "severity": "MODERATE",
+      "disruptions": [
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 29}
+      ],
+      "platform_surge": {"ZONE-PF-1": 15, "ZONE-PF-2": 15},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": false,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-12",
+      "title": "High Dwell Recovery Absorption Test",
+      "category": "RECOVERY_TEST",
+      "severity": "LOW",
+      "disruptions": [
+        {"disruption_type": "LIGHT_WINTER_MIST", "affected_service_id": "DEMO-SVC-301", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 14}
+      ],
+      "platform_surge": {"ZONE-PF-1": 0, "ZONE-PF-2": 5},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": false,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-13",
+      "title": "West Feeder Surge into Platform 2",
+      "category": "FEEDER_DISRUPTION",
+      "severity": "HIGH",
+      "disruptions": [
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-501", "origin_station_id": "DEMO-STN-05", "seed_delay_minutes": 36}
+      ],
+      "platform_surge": {"ZONE-PF-1": 5, "ZONE-PF-2": 72},
+      "lift_pf2_status": "UNKNOWN",
+      "include_unknown_annex": false,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-14",
+      "title": "Zero-Delay Nominal Clear Corridor Control",
+      "category": "NOMINAL_CONTROL",
+      "severity": "LOW",
+      "disruptions": [
+        {"disruption_type": "NONE_NOMINAL", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 0}
+      ],
+      "platform_surge": {"ZONE-PF-1": 0, "ZONE-PF-2": 0},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": false,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-15",
+      "title": "Bidirectional Connector Tightening (SVC-201 + SVC-501)",
+      "category": "MULTI_SERVICE_FOG",
+      "severity": "MODERATE",
+      "disruptions": [
+        {"disruption_type": "CORRIDOR_VISIBILITY_DROP", "affected_service_id": "DEMO-SVC-201", "origin_station_id": "DEMO-STN-03", "seed_delay_minutes": 16},
+        {"disruption_type": "CORRIDOR_VISIBILITY_DROP", "affected_service_id": "DEMO-SVC-501", "origin_station_id": "DEMO-STN-05", "seed_delay_minutes": 26}
+      ],
+      "platform_surge": {"ZONE-PF-1": 10, "ZONE-PF-2": 45},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": true,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-16",
+      "title": "Unknown Transfer Policy Metadata Safety Check",
+      "category": "UNKNOWN_POLICY",
+      "severity": "MODERATE",
+      "disruptions": [
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 20}
+      ],
+      "platform_surge": {"ZONE-PF-1": 10, "ZONE-PF-2": 10},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": false,
+      "unknown_transfer_policy": true,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-17",
+      "title": "Dual-Platform Critical Saturation + Ramp Verification",
+      "category": "CROWD_SURGE",
+      "severity": "SEVERE",
+      "disruptions": [
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 50},
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-301", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 48},
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-401", "origin_station_id": "DEMO-STN-02", "seed_delay_minutes": 39}
+      ],
+      "platform_surge": {"ZONE-PF-1": 92, "ZONE-PF-2": 88},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": false,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-18",
+      "title": "Evening Fog Clearing + Clustered Arrivals",
+      "category": "RECOVERY_TEST",
+      "severity": "MODERATE",
+      "disruptions": [
+        {"disruption_type": "LIGHT_WINTER_MIST", "affected_service_id": "DEMO-SVC-401", "origin_station_id": "DEMO-STN-02", "seed_delay_minutes": 19},
+        {"disruption_type": "LIGHT_WINTER_MIST", "affected_service_id": "DEMO-SVC-501", "origin_station_id": "DEMO-STN-05", "seed_delay_minutes": 15}
+      ],
+      "platform_surge": {"ZONE-PF-1": 20, "ZONE-PF-2": 32},
+      "lift_pf2_status": "AVAILABLE",
+      "include_unknown_annex": false,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-19",
+      "title": "Missing Platform 2 Baseline Count -> UNKNOWN Pressure Guard",
+      "category": "UNKNOWN_CAPACITY_SURGE",
+      "severity": "HIGH",
+      "disruptions": [
+        {"disruption_type": "DENSE_WINTER_FOG", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 34}
+      ],
+      "platform_surge": {"ZONE-PF-1": 30, "ZONE-PF-2": 0},
+      "lift_pf2_status": "UNKNOWN",
+      "unknown_pf2_baseline": true,
+      "include_unknown_annex": true,
+      "stale_telemetry": false
+    },
+    {
+      "template_id": "TPL-20",
+      "title": "Combined Four-Train Severe Convergence + Lift UNKNOWN",
+      "category": "COMBINED_FOG_ACCESSIBILITY",
+      "severity": "SEVERE",
+      "disruptions": [
+        {"disruption_type": "SEVERE_WINTER_FOG", "affected_service_id": "DEMO-SVC-101", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 72},
+        {"disruption_type": "SEVERE_WINTER_FOG", "affected_service_id": "DEMO-SVC-301", "origin_station_id": "DEMO-STN-01", "seed_delay_minutes": 55},
+        {"disruption_type": "CORRIDOR_VISIBILITY_DROP", "affected_service_id": "DEMO-SVC-401", "origin_station_id": "DEMO-STN-02", "seed_delay_minutes": 48},
+        {"disruption_type": "CORRIDOR_VISIBILITY_DROP", "affected_service_id": "DEMO-SVC-501", "origin_station_id": "DEMO-STN-05", "seed_delay_minutes": 42}
+      ],
+      "platform_surge": {"ZONE-PF-1": 70, "ZONE-PF-2": 68},
+      "lift_pf2_status": "UNKNOWN",
+      "include_unknown_annex": true,
+      "stale_telemetry": false
+    }
+  ]
+}

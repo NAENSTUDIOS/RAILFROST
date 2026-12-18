@@ -1,0 +1,21 @@
+{
+  "data_mode": "DEMO_DATA",
+  "dataset_version": "demo-corridor-v2",
+  "schema_version": "3.0.0",
+  "source_id": "demo-corridor-v2-metadata",
+  "source_timestamp": "2026-12-17T03:00:00Z",
+  "corridor_id": "DEMO-CORRIDOR-V2",
+  "required_objects": [
+    "dataset_metadata.json",
+    "stations.json",
+    "services.json",
+    "station_graphs.json",
+    "baseline_counts.json",
+    "passenger_cohorts.json",
+    "incident_templates.json"
+  ],
+  "limitations": [
+    "All schedules, disruptions, 500 aggregated passenger cohorts, and station capacities are synthetic demonstration fixtures; never real railway or NTES/CRIS data.",
+    "UNKNOWN station capacities and lift/facility statuses are explicitly preserved and never fabricated."
+  ]
+}

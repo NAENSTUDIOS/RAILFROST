@@ -116,7 +116,20 @@ class TestWorkerLambdaAndPipelineIntegration(unittest.TestCase):
         resp = command_handler(
             {
                 "rawPath": "/v1/scenarios",
-                "requestContext": {"http": {"method": "POST", "path": "/v1/scenarios"}},
+                "requestContext": {
+                    "http": {"method": "POST", "path": "/v1/scenarios"},
+                    "authorizer": {
+                        "jwt": {
+                            "claims": {
+                                "sub": "op-1",
+                                "cognito:username": "railfrost-command-operator",
+                                "aud": "operator-command-client",
+                                "token_use": "id",
+                                "cognito:groups": ["operator"],
+                            }
+                        }
+                    },
+                },
                 "headers": {"content-type": "application/json"},
                 "body": json.dumps(body),
             },
@@ -233,7 +246,7 @@ class TestWorkerLambdaAndPipelineIntegration(unittest.TestCase):
         scenario_id, sqs_rec = self._create_scenario()
         self.s3.objects.pop(("railfrost-dev-fixtures", "demo-corridor-v1/station_graphs.json"))
 
-        # Attempt 1 (< maxReceiveCount=3): no local fallback, nonterminal RETRY_PENDING
+        # Attempt 1 (< maxReceiveCount=5): no local fallback, nonterminal RETRY_PENDING
         res = worker_handler(
             {"Records": [sqs_rec]}, FakeLambdaContext(), runtime=self.worker_runtime
         )
@@ -244,9 +257,9 @@ class TestWorkerLambdaAndPipelineIntegration(unittest.TestCase):
         self.assertEqual(meta1["state"], ScenarioLifecycleState.RETRY_PENDING.value)
         self.assertEqual(meta1["last_error_code"], "DATASET_OBJECT_MISSING")
 
-        # Attempt 3 (== maxReceiveCount=3): exhausted retries mark terminal FAILED
+        # Attempt 5 (== maxReceiveCount=5): exhausted retries mark terminal FAILED
         final_rec = copy.deepcopy(sqs_rec)
-        final_rec["attributes"]["ApproximateReceiveCount"] = "3"
+        final_rec["attributes"]["ApproximateReceiveCount"] = "5"
         res3 = worker_handler(
             {"Records": [final_rec]}, FakeLambdaContext(), runtime=self.worker_runtime
         )
@@ -320,7 +333,7 @@ class TestWorkerLambdaAndPipelineIntegration(unittest.TestCase):
             meta1 = self.repo.get_scenario_record(scenario_id)
             self.assertEqual(meta1["state"], ScenarioLifecycleState.RETRY_PENDING.value)
             self.assertEqual(meta1["retry_count"], 1)
-            self.assertEqual(meta1["max_receive_count"], 3)
+            self.assertEqual(meta1["max_receive_count"], 5)
 
             # 4 & 5. SQS retries (ApproximateReceiveCount=2) and succeeds -> COMPLETE
             retry_rec = copy.deepcopy(sqs_rec)
@@ -372,8 +385,8 @@ class TestWorkerLambdaAndPipelineIntegration(unittest.TestCase):
                     ScenarioLifecycleState.RETRY_PENDING.value,
                 )
 
-        # Simulate attempt 3 crashing/timing out before catch block runs -> SQS moves message to DLQ while META still says RETRY_PENDING
-        dlq_rec = self.eb.to_dlq_sqs_records(receive_count=3)[-1]
+        # Simulate attempt 5 crashing/timing out before catch block runs -> SQS moves message to DLQ while META still says RETRY_PENDING
+        dlq_rec = self.eb.to_dlq_sqs_records(receive_count=5)[-1]
         dlq_res = worker_handler(
             {"Records": [dlq_rec]}, FakeLambdaContext(), runtime=self.worker_runtime
         )
@@ -394,7 +407,17 @@ class TestWorkerLambdaAndPipelineIntegration(unittest.TestCase):
                 "rawPath": "/v1/operator/overview",
                 "requestContext": {
                     "http": {"method": "GET", "path": "/v1/operator/overview"},
-                    "authorizer": {"jwt": {"claims": {"sub": "op-1", "cognito:groups": ["operator"]}}},
+                    "authorizer": {
+                        "jwt": {
+                            "claims": {
+                                "sub": "op-1",
+                                "cognito:username": "railfrost-command-operator",
+                                "aud": "operator-command-client",
+                                "token_use": "id",
+                                "cognito:groups": ["operator"],
+                            }
+                        }
+                    },
                 },
                 "headers": {},
             },
@@ -413,9 +436,9 @@ class TestWorkerLambdaAndPipelineIntegration(unittest.TestCase):
 
     def test_terminal_failure_cannot_become_complete_without_explicit_operator_recovery(self) -> None:
         scenario_id, sqs_rec = self._create_scenario()
-        # Reach terminal failure via retry exhaustion on attempt 3
+        # Reach terminal failure via retry exhaustion on attempt 5
         final_rec = copy.deepcopy(sqs_rec)
-        final_rec["attributes"]["ApproximateReceiveCount"] = "3"
+        final_rec["attributes"]["ApproximateReceiveCount"] = "5"
         self.ddb.fail_on_operation["put_result_summary"] = ClientError(
             {"Error": {"Code": "InternalServerError", "Message": "DDB failed"}},
             "PutItem",
@@ -466,7 +489,17 @@ class TestWorkerLambdaAndPipelineIntegration(unittest.TestCase):
                 "rawPath": f"/v1/operator/scenarios/{scenario_id}/acknowledge",
                 "requestContext": {
                     "http": {"method": "POST"},
-                    "authorizer": {"jwt": {"claims": {"sub": "op-1", "cognito:groups": ["operator"]}}},
+                    "authorizer": {
+                        "jwt": {
+                            "claims": {
+                                "sub": "op-1",
+                                "cognito:username": "railfrost-command-operator",
+                                "aud": "operator-command-client",
+                                "token_use": "id",
+                                "cognito:groups": ["operator"],
+                            }
+                        }
+                    },
                 },
                 "headers": {"Content-Type": "application/json"},
                 "body": json.dumps(
@@ -528,11 +561,11 @@ class TestWorkerLambdaAndPipelineIntegration(unittest.TestCase):
             ScenarioLifecycleState.COMPLETE.value,
         )
 
-        # 3. Simulate expired idempotency record + failure on attempt 3 -> ConditionExpression blocks FAILED overwrite
+        # 3. Simulate expired idempotency record + failure on attempt 5 -> ConditionExpression blocks FAILED overwrite
         for k in [k for k in self.ddb.items if k[0] == POWERTOOLS_IDEMPOTENCY_PK]:
             self.ddb.items.pop(k)
         final_dup = copy.deepcopy(sqs_rec)
-        final_dup["attributes"]["ApproximateReceiveCount"] = "3"
+        final_dup["attributes"]["ApproximateReceiveCount"] = "5"
         with patch.object(
             self.worker_runtime.s3_repo,
             "load_dataset_bundle",
@@ -545,7 +578,7 @@ class TestWorkerLambdaAndPipelineIntegration(unittest.TestCase):
         )
 
         # 4. Late DLQ message for completed scenario -> archived cleanly without changing COMPLETE state
-        dlq_rec = self.eb.to_dlq_sqs_records(receive_count=3)[-1]
+        dlq_rec = self.eb.to_dlq_sqs_records(receive_count=5)[-1]
         worker_handler({"Records": [dlq_rec]}, FakeLambdaContext(), runtime=self.worker_runtime)
         self.assertEqual(
             self.repo.get_scenario_record(scenario_id)["state"],
@@ -587,6 +620,160 @@ class TestWorkerLambdaAndPipelineIntegration(unittest.TestCase):
             )
         finally:
             self.worker_runtime.s3_repo.load_dataset_bundle = orig_load  # type: ignore[method-assign]
+
+    def test_eventbridge_target_delivery_failure_dlq_archival_and_operator_visibility(self) -> None:
+        from railfrost.api.lambda_handler import lambda_handler as command_handler
+        from railfrost.repositories.dynamo_keys import DLQ_INDEX_PK
+
+        scenario_id, _ = self._create_scenario()
+        # Scenario was ACCEPTED and EventBridge PutEvents succeeded, then EventBridge-to-SQS target
+        # delivery failed past RetryPolicy and EventBridge DeadLetterConfig routed it to ScenarioProcessingDLQ.
+        eb_dlq_rec = self.eb.to_eventbridge_dlq_sqs_records(
+            error_code="ERROR_FROM_TARGET",
+            error_message="SQS destination throttled across retries.",
+        )[-1]
+
+        res = worker_handler(
+            {"Records": [eb_dlq_rec]}, FakeLambdaContext(), runtime=self.worker_runtime
+        )
+        self.assertEqual(res, {"batchItemFailures": []})
+
+        meta = self.repo.get_scenario_record(scenario_id)
+        self.assertEqual(meta["state"], ScenarioLifecycleState.FAILED.value)
+        self.assertTrue(meta["dlq_archived"])
+        self.assertEqual(meta["dlq_origin"], "EVENTBRIDGE_TARGET_DELIVERY")
+        self.assertEqual(meta["failure_reason_code"], "EVENTBRIDGE_TARGET_ERROR_FROM_TARGET")
+
+        dlq_items = self.repo.list_dlq_archived_events(limit=10)
+        self.assertEqual(len(dlq_items), 1)
+        self.assertEqual(dlq_items[0]["PK"], DLQ_INDEX_PK)
+        self.assertTrue(dlq_items[0]["correlated"])
+        self.assertEqual(dlq_items[0]["dlq_origin"], "EVENTBRIDGE_TARGET_DELIVERY")
+        self.assertEqual(
+            dlq_items[0]["eventbridge_failure"]["error_code"],
+            "ERROR_FROM_TARGET",
+        )
+        self.assertIn(
+            "railfrost-dev-scenario-requested",
+            dlq_items[0]["eventbridge_failure"]["rule_arn"],
+        )
+
+        # Operator overview surfaces the EventBridge failure entry cleanly without scans
+        ov_res = command_handler(
+            {
+                "rawPath": "/v1/operator/overview",
+                "requestContext": {
+                    "http": {"method": "GET", "path": "/v1/operator/overview"},
+                    "authorizer": {
+                        "jwt": {
+                            "claims": {
+                                "sub": "op-1",
+                                "cognito:username": "railfrost-command-operator",
+                                "aud": "operator-command-client",
+                                "token_use": "id",
+                                "cognito:groups": ["operator"],
+                            }
+                        }
+                    },
+                },
+                "headers": {},
+            },
+            FakeLambdaContext(),
+            runtime=self.cmd_runtime,
+        )
+        self.assertEqual(ov_res["statusCode"], 200)
+        ov_body = json.loads(ov_res["body"])
+        self.assertTrue(ov_body["dlq_status"]["exhausted_detected"])
+        self.assertEqual(ov_body["dlq_status"]["archived_dlq_count"], 1)
+        self.assertEqual(
+            ov_body["dlq_status"]["dlq_exhausted_scenarios"][0]["dlq_origin"],
+            "EVENTBRIDGE_TARGET_DELIVERY",
+        )
+        self.assertEqual(
+            ov_body["dlq_status"]["dlq_exhausted_scenarios"][0]["reason_code"],
+            "EVENTBRIDGE_TARGET_ERROR_FROM_TARGET",
+        )
+
+    def test_malformed_and_uncorrelated_dlq_messages_cannot_fail_active_scenarios(self) -> None:
+        scenario_id, _ = self._create_scenario()
+        initial_meta = self.repo.get_scenario_record(scenario_id)
+        self.assertEqual(initial_meta["state"], ScenarioLifecycleState.ACCEPTED.value)
+
+        # 1. Poison/malformed JSON payload in DLQ naming existing scenario_id -> safely quarantined as RAW
+        malformed_dlq = {
+            "messageId": "dlq-malformed-1",
+            "receiptHandle": "rh-malformed-1",
+            "body": json.dumps({"detail": {"scenario_id": scenario_id}}),
+            "attributes": {"ApproximateReceiveCount": "1"},
+            "messageAttributes": {
+                "ERROR_CODE": {"stringValue": "CONNECTION_FAILURE", "dataType": "String"},
+            },
+            "md5OfBody": "",
+            "eventSource": "aws:sqs",
+            "eventSourceARN": "arn:aws:sqs:ap-south-1:000000000000:railfrost-dev-scenario-dlq",
+            "awsRegion": "ap-south-1",
+        }
+        res1 = worker_handler(
+            {"Records": [malformed_dlq]}, FakeLambdaContext(), runtime=self.worker_runtime
+        )
+        self.assertEqual(res1, {"batchItemFailures": []})
+        self.assertEqual(
+            self.repo.get_scenario_record(scenario_id)["state"],
+            ScenarioLifecycleState.ACCEPTED.value,
+        )
+
+        # 2. Valid EventBridge DLQ structure with mismatched event_id targeting active scenario -> active scenario stays untouched
+        uncorrelated_rec = self.eb.to_eventbridge_dlq_sqs_records(error_code="ERROR_FROM_TARGET")[-1]
+        uncorrelated_rec["messageId"] = "dlq-mismatched-eid"
+        body = json.loads(uncorrelated_rec["body"])
+        body["detail"]["event_id"] = "evt_stale_other_attempt"
+        uncorrelated_rec["body"] = json.dumps(body)
+
+        res2 = worker_handler(
+            {"Records": [uncorrelated_rec]}, FakeLambdaContext(), runtime=self.worker_runtime
+        )
+        self.assertEqual(res2, {"batchItemFailures": []})
+        self.assertEqual(
+            self.repo.get_scenario_record(scenario_id)["state"],
+            ScenarioLifecycleState.ACCEPTED.value,
+        )
+        dlq_items = self.repo.list_dlq_archived_events(limit=10)
+        self.assertEqual(len(dlq_items), 2)
+        self.assertFalse(any(item["SK"].endswith(f"#{scenario_id}") and item.get("correlated") and item["event_id"] == "evt_stale_other_attempt" for item in dlq_items) is False)
+
+    def test_dlq_archive_failure_returns_batch_item_failure_for_safe_retry(self) -> None:
+        scenario_id, _ = self._create_scenario()
+        eb_dlq_rec = self.eb.to_eventbridge_dlq_sqs_records(error_code="CONNECTION_FAILURE")[-1]
+
+        # Simulate transient DynamoDB failure during INDEX#DLQ archive put_item
+        self.ddb.fail_on_operation["put_item"] = ClientError(
+            {"Error": {"Code": "ProvisionedThroughputExceededException", "Message": "DDB busy"}},
+            "PutItem",
+        )
+        failed_res = worker_handler(
+            {"Records": [eb_dlq_rec]}, FakeLambdaContext(), runtime=self.worker_runtime
+        )
+        # Must NOT acknowledge/delete DLQ message while DynamoDB archive fails
+        self.assertEqual(
+            failed_res,
+            {"batchItemFailures": [{"itemIdentifier": eb_dlq_rec["messageId"]}]},
+        )
+        self.assertEqual(self.repo.list_dlq_archived_events(limit=10), [])
+        self.assertEqual(
+            self.repo.get_scenario_record(scenario_id)["state"],
+            ScenarioLifecycleState.ACCEPTED.value,
+        )
+
+        # Retry succeeds -> archived cleanly & correlated scenario marked FAILED
+        retry_res = worker_handler(
+            {"Records": [eb_dlq_rec]}, FakeLambdaContext(), runtime=self.worker_runtime
+        )
+        self.assertEqual(retry_res, {"batchItemFailures": []})
+        self.assertEqual(len(self.repo.list_dlq_archived_events(limit=10)), 1)
+        self.assertEqual(
+            self.repo.get_scenario_record(scenario_id)["state"],
+            ScenarioLifecycleState.FAILED.value,
+        )
 
 
 if __name__ == "__main__":

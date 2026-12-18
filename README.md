@@ -1,93 +1,139 @@
 # RAILFROST
 
-**One winter fog disruption. Four coupled, deterministic intelligence engines. One freshness-aware AWS event pipeline.**
+**One winter fog disruption. Five deterministic pure-Python decision-support modules. One freshness-aware AWS serverless pipeline.**
 
 > [!IMPORTANT]
-> **Deployment Status: No AWS deployment exists yet.**  
-> This repository has completed local engineering through **Phase 1–5 (Foundation, Pure-Python Intelligence Engines, AWS Serverless Backend Adapters, Complete React/TypeScript 3-Mode Frontend, Security/FinOps Audit Docs, and AWS Console Deployment Preparation)**. **No AWS resources, IAM roles, S3 objects, Cognito users, Amplify apps, or live endpoints have been provisioned or accessed.** All corridor schedules, station capacities, and baseline counts in `datasets/demo-corridor-v1/` are strictly synthetic/demo fixtures (`DEMO_DATA` / `SIMULATED`).
+> **Current Project Status: V2 Live on `railfrost-demo` (`ap-south-1`) | V3 Upgrade Locally Built & Verified (Pending Founder Approval).**
+> All **RAILFROST 3.0** upgrades (Dual Cognito auth pools, 4 frontend workspaces, bounded autonomous simulation loop with Start/Pause/Resume/Stop + atomic cumulative daily/monthly AI caps, open-ended Bedrock Nova Lite `DYNAMIC_COMPOSED` Scenario Director, SageMaker Serverless model artifact, and tightened SAM IAM/SQS definitions) are implemented and verified locally (`112` Python tests, `21` Vitest tests, TypeScript checks, Vite build, `sam validate --lint`, `sam build`). **Existing live v2 stack `railfrost-demo` (`scn_432dc7cd7c664b26` verified) remains preserved untouched until Founder deployment approval.**
+> **Synthetic Data & Non-Railway Notice:** Corridor stations (`DEMO-STN-01`–`06`), train services (`DEMO-SVC-101`, `201`, `901`), capacities, and occupancy baselines in [`datasets/demo-corridor-v1/`](datasets/demo-corridor-v1/README.md) are **strictly synthetic (`DEMO_DATA` / `SIMULATED`)**. RAILFROST is **not** affiliated with Indian Railways, NTES, or CRIS, and never emits signalling, dispatch, speed, or platform-allocation commands.
 
 ---
 
-## 1. Product Purpose & Architecture Overview
+## Architecture Overview
 
-RAILFROST is a decision-support prototype built for winter fog disruption scenarios affecting passenger rail journeys and station support teams. It is **not** an official railway system, does **not** connect to NTES or CRIS, and does **not** generate signalling, dispatch, speed, train-control, or platform-allocation instructions.
+```mermaid
+flowchart TD
+    UI["React 18 + TypeScript SPA (Amplify Hosting target)"]
+    COG["Amazon Cognito User Pool (operator group, SRP auth)"]
+    APIGW["API Gateway HTTP API ($default, throttled, IP-free logs)"]
+    CMD["Command Lambda (Python 3.12 / arm64)"]
+    EB["EventBridge Custom Bus + ScenarioRequestedRule"]
+    SQS["SQS Queues (Scenario: 120s vis / max 5; Cycle: 540s vis / max 5)"]
+    DLQ["Shared SQS Dead-Letter Queue (7d retention)"]
+    WKR["Worker Lambda (Python 3.12 / arm64 + Powertools v3.42.1)"]
+    ENG["Coupled Pure-Python Core: FOGCAST -> FOGBRIDGE -> PLATFORMFLOW -> JOURNEYGUARD -> ALERT GATE"]
+    DDB["DynamoDB Single Table (PAY_PER_REQUEST, 7d TTL)"]
+    S3["Private S3 Fixtures Bucket (TLS-only, AES256, Versioned)"]
+    CW["CloudWatch (3 LogGroups 7d, 4 Alarms, RAILFROST-Operations-Dashboard)"]
 
-### Core Intelligence Core + Alert Gate (Modular Monolith)
-Four deterministic, pure-Python (`3.12`) engines plus a deterministic policy gate execute in fixed sequential order on an immutable `ScenarioContext`:
-
-1. **FOGCAST** — Directed corridor delay propagation using configurable propagation factor, recovery allowance, dwell/turnaround constraints, and hard cap.
-2. **FOGBRIDGE** — Transfer connection risk calculation (`remaining_transfer_minutes`, `buffer_after_minimum`, prototype bands `SAFE` / `TIGHT` / `AT_RISK` / `UNKNOWN`).
-3. **PLATFORMFLOW** — Station-zone pressure estimation using baseline counts and configured capacities (`NORMAL` / `BUSY` / `HIGH` / `CRITICAL` / `UNKNOWN`). Missing or zero capacity always returns `UNKNOWN`.
-4. **JOURNEYGUARD** — Accessibility-aware deterministic station routing (Dijkstra/A*) over walkable station nodes; excludes stairs and `UNKNOWN` lift/ramp edges when step-free preference is selected (`NO_KNOWN_STEP_FREE_ROUTE` / `UNKNOWN` rather than fabricating paths).
-5. **Alert Gate** — Pure deterministic policy evaluator (`PASSENGER_INFO`, `REVIEW_REQUIRED`, `SUPPRESS`, or `UNKNOWN`) incorporating risk, data freshness (`FRESH` / `STALE` / `UNKNOWN`), provenance, and contradiction checks.
-
-### Target AWS Architecture (`ap-south-1`, Future Deployment Only)
-When explicitly approved in later phases, the production-target pipeline preserves:
-- **Frontend**: React + TypeScript hosted on AWS Amplify Hosting (post-approval)
-- **API Edge**: Amazon API Gateway HTTP API + Cognito JWT authorizer (`/v1/operator/*`)
-- **Command & Async Bus**: Python 3.12 Command Lambda -> Amazon EventBridge custom bus (`ScenarioRequested`) -> Amazon SQS queue + DLQ (partial batch failure handling)
-- **Worker Execution**: Python 3.12 Worker Lambda with **AWS Lambda Powertools for Python v3.x** (structured logging, SQS batch utilities, DynamoDB-backed idempotency)
-- **Persistence & Storage**: Amazon DynamoDB single-table (`PAY_PER_REQUEST`, 7-day TTL on `expires_at` for ephemeral records), private versioned Amazon S3 (public access blocked, encrypted at rest)
-- **Observability & Optional Fanout**: Amazon CloudWatch Logs/metrics/alarms (7-day log retention) and optional cost-gated Amazon SNS topic (in-app/operator fanout only; no SMS/WhatsApp)
-
----
-
-## 2. Repository Layout
-
-```text
-RAILFROST/
-  README.md
-  LICENSE
-  .gitignore
-  .env.example
-  docs/                  # Product brief, architecture, provenance, security/IAM/FinOps audits, Console deployment & learning guides
-  frontend/              # React 18 + TypeScript 3-mode SPA, API/Cognito SRP client, CSS tokens & Vitest suite
-  backend/               # Python 3.12 contracts, provenance, 5 engines, orchestrator, AWS Lambda/Powertools adapters & tests
-  infrastructure/        # AWS SAM template, ap-south-1 parameter templates, least-privilege IAM documentation
-  datasets/              # Versioned synthetic fixtures (demo-corridor-v1)
-  scripts/               # Local offline validation helpers
-  .github/workflows/     # Declarative CI workflow
+    UI -->|"Public GET reads & Cognito JWT POST /v1/scenarios, /v1/operator/*"| APIGW
+    UI -->|"Provisioned Cognito SRP sign-in"| COG
+    COG -.->|"JWT authorizer validation"| APIGW
+    APIGW --> CMD
+    CMD -->|"META + INDEX#SCENARIOS + API Idempotency"| DDB
+    CMD -->|"Prefix GetObject (demo-corridor-v1/*)"| S3
+    CMD -->|"PutEvents + Entry Check"| EB
+    EB -->|"Target Delivery"| SQS
+    EB -.->|"DeadLetterConfig after RetryPolicy"| DLQ
+    SQS -->|"BatchSize=5, ReportBatchItemFailures"| WKR
+    SQS -->|"After 5 Failed Receives"| DLQ
+    DLQ -->|"ScenarioDlqTrigger (Archive + TERMINAL FAILED)"| WKR
+    WKR -->|"Idempotency Lock + State Transitions"| DDB
+    WKR -->|"Strict S3 Fixture Load"| S3
+    WKR --> ENG
+    ENG --> WKR
+    WKR -->|"5 ENGINE#* + RESULT#SUMMARY + COMPLETE"| DDB
+    APIGW --> CW
+    CMD --> CW
+    WKR --> CW
 ```
 
----
+### Intelligence Pipeline Execution Order
 
-## 3. Development Prerequisites & Detected Environment
-
-Baseline tool versions verified on the local workstation:
-- **Git**: `2.55.0.windows.3`
-- **Python**: `3.12.10` (explicitly required; avoid `py` default `3.15.2`)
-- **Node.js**: `v24.19.0`
-- **npm**: `11.17.0`
-- **AWS SAM CLI**: `1.174.1`
-
-### Installed Environments & Build Toolchain Notes
-- **Python Environment (`RAILFROST\.venv`)**: Python `3.12.10` with `railfrost==2.0.0`, `aws-lambda-powertools==3.42.1`, and `boto3==1.45.2` installed (`pytest` intentionally omitted; Python `unittest` used).
-- **Frontend (`frontend/`)**: React `18.3.1`, TypeScript `5.9.3`, Vite `5.4.21`, Vitest `2.1.9`, and `amazon-cognito-identity-js==10.0.3` (`USER_SRP_AUTH`, `inMemoryStorageAdapter`). Configured with pure-WebAssembly `@rollup/wasm-node@4.71.1` via npm `overrides` so `vitest` and `vite build` run cleanly under Windows Application Control without altering OS policy.
+| Order | Module | Responsibility | Key Safety Rule |
+| :---: | :--- | :--- | :--- |
+| 1 | **FOGCAST** | Directed corridor delay propagation along affected service legs (`0.85` factor, `4.0m` recovery, `240m` cap, `2m` min dwell) | Never invents cross-service propagation; absent/ambiguous seed leg returns `UNKNOWN`. |
+| 2 | **FOGBRIDGE** | Transfer buffer arithmetic (`SAFE >= 15m`, `TIGHT 0..14.99m`, `AT_RISK < 0m`, `UNKNOWN`) | Ambiguous or disconnected arrival legs return `UNKNOWN`. |
+| 3 | **PLATFORMFLOW** | Time-bucket station-zone occupancy (`15m` window) and pressure bands (`NORMAL`, `BUSY`, `HIGH`, `CRITICAL`, `UNKNOWN`) | Missing, zero, or invalid capacity/baseline/group size/exits returns `UNKNOWN` with `pressure_ratio: null`. |
+| 4 | **JOURNEYGUARD** | Deterministic Dijkstra accessible station routing (`step_free_required` & crowd preference penalties) | Accessibility strictly overrides crowd preference; `UNKNOWN` lifts/ramps are excluded (`NO_KNOWN_STEP_FREE_ROUTE`). |
+| 5 | **Alert Gate** | Locked 6-priority passenger-information eligibility policy (`PASSENGER_INFO`, `REVIEW_REQUIRED`, `SUPPRESS`, `UNKNOWN`) | Policy-only (`NOT_DISPATCHED_POLICY_ONLY`, `delivered: false`); suppresses `STALE` telemetry and never routes over unverified facilities. |
 
 ---
 
-## 4. Testing & Validation Instructions
+## Verification & Maturity Matrix
 
-### Complete Local Validation (Python `.venv`, Frontend & SAM — No Live AWS)
+Statuses follow strict truthfulness classification across [`MASTER_PROGRESS.md`](MASTER_PROGRESS.md):
+
+| Capability Area | `DESIGNED` | `IMPLEMENTED` | `LOCALLY TESTED` | `DEPLOYED TO AWS` | `AWS-VERIFIED` | Evidence Reference |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| Domain Schemas, Canonical Hash, Freshness, PII Guard | Yes | Yes | Yes | No | No | [`docs/DATA_HANDLING.md`](docs/DATA_HANDLING.md) |
+| Five Pure-Python Engines + Orchestrator | Yes | Yes | Yes | No | No | [`docs/ENGINE_DESIGN.md`](docs/ENGINE_DESIGN.md) |
+| Command & Worker Lambdas + Powertools Idempotency | Yes | Yes | Yes *(mocks & Stubber)* | No | No | [`docs/RELIABILITY.md`](docs/RELIABILITY.md) |
+| SAM Infrastructure (`template.yaml`, `ap-south-1`) | Yes | Yes | Yes *(`sam validate --lint`, `sam build`)* | No | No | [`docs/AWS_SERVICES.md`](docs/AWS_SERVICES.md) |
+| 3-Mode React 18 TypeScript SPA + Cognito SRP Client | Yes | Yes | Yes *(`tsc`, `vitest`, `vite build`)* | No | No | [`docs/TESTING.md`](docs/TESTING.md) |
+
+---
+
+## Repository Navigation
+
+| Document / Path | Purpose |
+| :--- | :--- |
+| [`CHANGELOG.md`](CHANGELOG.md) | Chronological milestone history from Phase 1 through publication readiness |
+| [`MASTER_PROGRESS.md`](MASTER_PROGRESS.md) | Component-by-component 5-stage readiness & evidence ledger |
+| [`SECURITY.md`](SECURITY.md) | Security disclosure policy, PII protections, and key controls |
+| [`docs/PROJECT_CHARTER.md`](docs/PROJECT_CHARTER.md) | Thesis, target users, hard prohibitions, and scope lock |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Target AWS architecture, single-table DynamoDB schema, and modular core boundaries |
+| [`docs/AWS_SERVICES.md`](docs/AWS_SERVICES.md) | Service-by-service AWS specification (`ap-south-1`) and pre-deployment status |
+| [`docs/EVENT_FLOW.md`](docs/EVENT_FLOW.md) | Sequence diagrams for async intake, SQS retries, shared DLQ, replay, and recovery |
+| [`docs/ENGINE_DESIGN.md`](docs/ENGINE_DESIGN.md) | Detailed input/output, formula, threshold, error, and limitation specs for all 5 engines |
+| [`docs/SECURITY.md`](docs/SECURITY.md) / [`docs/IAM_PERMISSION_MATRIX.md`](docs/IAM_PERMISSION_MATRIX.md) | Security architecture and least-privilege IAM permissions (`CAPABILITY_NAMED_IAM`) |
+| [`docs/DATA_HANDLING.md`](docs/DATA_HANDLING.md) | Synthetic `demo-corridor-v1` policy, 7 provenance fields, freshness, `UNKNOWN`, and PII guards |
+| [`docs/RELIABILITY.md`](docs/RELIABILITY.md) | At-least-once semantics, Powertools v3.42.1 idempotency, conditional DynamoDB transitions, DLQ design |
+| [`docs/COST_MODEL.md`](docs/COST_MODEL.md) / [`docs/COST_ESTIMATE.md`](docs/COST_ESTIMATE.md) | Verified `ap-south-1` FinOps model across 1-week and 30-day usage bands + 18% GST |
+| [`docs/TESTING.md`](docs/TESTING.md) | Full test inventory, exact command output, and AWS-live test gaps |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) / [`docs/AWS_CONSOLE_DEPLOYMENT_GUIDE.md`](docs/AWS_CONSOLE_DEPLOYMENT_GUIDE.md) | Step-by-step staging, S3 fixture upload, Cognito setup, Amplify Hosting, and CORS cutover |
+| [`docs/OPERATIONS_RUNBOOK.md`](docs/OPERATIONS_RUNBOOK.md) / [`docs/TEARDOWN.md`](docs/TEARDOWN.md) | Alarm triage, controlled operator actions, rollback, and zero-cost cleanup |
+| [`docs/DEMO_GUIDE.md`](docs/DEMO_GUIDE.md) / [`docs/HACKATHON_SUBMISSION.md`](docs/HACKATHON_SUBMISSION.md) | Judge walkthrough (`2:30–2:45`), truthfulness safeguards, and submission dossier |
+| [`docs/ADR/`](docs/ADR/README.md) | Architectural Decision Records explaining key trade-offs |
+| [`docs/evidence/README.md`](docs/evidence/README.md) | Live AWS evidence capture checklist and screenshot redaction rules |
+| [`docs/AI_DISCLOSURE.md`](docs/AI_DISCLOSURE.md) | Transparent record of AI tools, test scope, and pending human review |
+
+---
+
+## Local Verification & Prerequisites
+
+### Prerequisites
+- Python **3.12.10** (`RAILFROST\.venv` with `aws-lambda-powertools==3.42.1` and `boto3==1.45.2`)
+- Node.js `v24.19.0`, npm `11.17.0` (`frontend/` uses `@rollup/wasm-node@4.71.1` for Rollup compatibility under Windows Application Control without altering OS security policy)
+- AWS SAM CLI `1.174.1` (for local `sam validate` / `sam build`)
+
+### Run Verified Local Checks (Zero AWS Calls)
 
 ```powershell
+# Backend tests (131 unittest cases: 5 engines, contracts, Botocore Stubber, Powertools idempotency, worker/API, v3/3.1 fault-injection)
+$env:PYTHONPATH = "backend/src"
 .\.venv\Scripts\python.exe -m unittest discover -s backend/tests -p "test_*.py" -v
 .\.venv\Scripts\python.exe scripts/validate_phase1.py
+
+# Frontend typecheck, Vitest suite (26 tests), and production bundle
 npm --prefix frontend run typecheck
 npm --prefix frontend run test
 npm --prefix frontend run build
+
+# AWS SAM local lint & build (does NOT deploy)
 sam validate --lint --template-file infrastructure/template.yaml
 sam build --template-file infrastructure/template.yaml
 ```
 
-> [!NOTE]
-> For AWS Console deployment preparation, see [DEPLOYMENT_READINESS.md](file:///C:/Users/nasir/OneDrive/Desktop/RAILFROST/docs/DEPLOYMENT_READINESS.md), [COST_ESTIMATE.md](file:///C:/Users/nasir/OneDrive/Desktop/RAILFROST/docs/COST_ESTIMATE.md), [AWS_CONSOLE_DEPLOYMENT_GUIDE.md](file:///C:/Users/nasir/OneDrive/Desktop/RAILFROST/docs/AWS_CONSOLE_DEPLOYMENT_GUIDE.md), [FINAL_AWS_DEPLOYMENT_APPROVAL.md](file:///C:/Users/nasir/OneDrive/Desktop/RAILFROST/docs/FINAL_AWS_DEPLOYMENT_APPROVAL.md), and [RAILFROST_ENGINEERING_LEARNING_GUIDE.md](file:///C:/Users/nasir/OneDrive/Desktop/RAILFROST/docs/RAILFROST_ENGINEERING_LEARNING_GUIDE.md).
+Latest observed results: **`131/131`** Python tests OK (`unittest`), `validate_phase1.py` Exit `0`, frontend `typecheck` Exit `0`, Vitest **`26/26`** passed across `5` suites, Vite production build Exit `0`, `sam validate --lint` Exit `0`, and `sam build` succeeded. Full logs and test scopes are documented in [`docs/TESTING.md`](docs/TESTING.md) and [`MASTER_PROGRESS.md`](MASTER_PROGRESS.md).
 
 ---
 
-## 5. Non-Negotiable Data & Safety Rules
+## Non-Negotiable Safety Boundaries
 
-- **No live railway scraping**: Never scrape NTES/CRIS or probe private railway endpoints.
-- **No fabricated certainty**: Unknown station capacities, unknown baseline counts, and unknown lift/ramp availability must remain `UNKNOWN`.
-- **No PII**: Never collect names, phone numbers, PNRs/ticket numbers, exact GPS tracking, or disability diagnoses.
-- **Provenance everywhere**: Every API response and engine output carries `data_mode`, `dataset_version`, `engine_bundle_version`, `generated_at` (UTC ISO-8601), `input_hash`, `freshness_status`, and `limitations`.
+- **No live railway scraping:** Never scrapes NTES/CRIS or probes external railway endpoints.
+- **No fabricated certainty:** Unknown capacities, baselines, and lift/ramp statuses remain `UNKNOWN`.
+- **No PII or medical diagnoses:** Rejects `27` forbidden keys and `15` token substrings across inputs, events, and logs.
+- **No signalling or dispatch authority:** Alert Gate emits `NOT_DISPATCHED_POLICY_ONLY` (`delivered: false`); optional SNS remains disabled (`EnableSnsDispatch='false'`).
+
+Licensed under the [MIT License](LICENSE) (`NAENSTUDIOS`).

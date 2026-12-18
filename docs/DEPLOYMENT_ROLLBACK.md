@@ -24,6 +24,6 @@
 Follow this exact sequence in `ap-south-1` when the hackathon or demo concludes:
 
 1. **Delete Amplify App:** Remove the Amplify Hosting application first so no stray builds or static CDN egress remain.
-2. **Empty Versioned S3 Fixtures Bucket:** In S3 Console (`railfrost-<env>-<account_id>-fixtures`), toggle **Show versions**, select all objects + delete markers, and run **Empty bucket** cleanly (required because `VersioningConfiguration: Enabled` retains prior versions).
+2. **Empty Versioned S3 Fixtures Bucket:** Resolve the CloudFormation-generated bucket name from stack output `PlannedFixturesBucketName` (`CloudFormation -> railfrost-demo -> Outputs`), open that bucket in the S3 Console, toggle **Show versions**, select all objects + delete markers, and run **Empty bucket** cleanly (required because `VersioningConfiguration: Enabled` retains prior versions).
 3. **Purge / Retain Review on DynamoDB & Logs:** Deleting the CloudFormation stack deletes `RailfrostTable`, `ScenarioProcessingQueue`, `ScenarioProcessingDLQ`, `ScenarioBus`, `RailfrostHttpApi`, `OperatorUserPool`, both Lambdas, IAM roles, CloudWatch alarms, and explicit LogGroups cleanly (`DeletionPolicy` defaults to `Delete`).
 4. **Verify Billing Zero-Out:** After `DELETE_COMPLETE`, confirm zero remaining active stacks in CloudFormation (`ap-south-1`), zero buckets in S3, and zero log groups in CloudWatch under `/aws/*/railfrost-*`.

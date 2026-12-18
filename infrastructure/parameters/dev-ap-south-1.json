@@ -9,5 +9,6 @@
     "AllowedCorsOrigins": "http://localhost:5173"
   },
   "Region": "ap-south-1",
-  "DeploymentAuthorized": false
+  "DeploymentAuthorized": false,
+  "Notes": "Governance note: DeploymentAuthorized and Region are documentation metadata ONLY and are NOT enforced CloudFormation/SAM template parameters. Pass only the 7 Parameters keys above to sam deploy --parameter-overrides alongside --capabilities CAPABILITY_NAMED_IAM."
 }

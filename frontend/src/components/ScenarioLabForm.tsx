@@ -1,16 +1,27 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   DATASET_VERSION,
   ENGINE_BUNDLE_VERSION,
   type CreateScenarioRequest,
   type DisruptionSeverity,
 } from "../api/contracts";
+import {
+  createInitialIdempotencyState,
+  markIdempotencyConflict,
+  markIdempotencySubmitted,
+  rotateIdempotencyKeyManually,
+  syncIdempotencyForPayload,
+  type IdempotencyTrackerState,
+} from "../state/idempotencyLifecycle";
 import { SCENARIO_LAB_PRESETS } from "../state/scenarioState";
 
 export interface ScenarioLabFormProps {
   awsConfigured: boolean;
+  isAuthenticated: boolean;
+  isUnauthorizedSession?: boolean;
   isSubmitting: boolean;
-  onSubmit: (payload: CreateScenarioRequest, idempotencyKey?: string) => Promise<void>;
+  idempotencyConflictTrigger?: number;
+  onSubmit: (payload: CreateScenarioRequest, idempotencyKey: string) => Promise<"accepted" | "conflict" | "error">;
 }
 
 const ORIGIN_DEST_OPTIONS = [
@@ -34,12 +45,25 @@ const ORIGIN_DEST_OPTIONS = [
   },
 ] as const;
 
+const OPAQUE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/;
+
 export function ScenarioLabForm({
   awsConfigured,
+  isAuthenticated,
+  isUnauthorizedSession = false,
   isSubmitting,
+  idempotencyConflictTrigger = 0,
   onSubmit,
 }: ScenarioLabFormProps) {
   const formTitleId = useId();
+  const delayInputId = useId();
+  const delayErrorId = useId();
+  const keyInputId = useId();
+  const keyErrorId = useId();
+
+  const delayInputRef = useRef<HTMLInputElement | null>(null);
+  const keyInputRef = useRef<HTMLInputElement | null>(null);
+
   const [presetId, setPresetId] = useState<string>(SCENARIO_LAB_PRESETS[0]?.id ?? "");
   const [severity, setSeverity] = useState<DisruptionSeverity>("HIGH");
   const [seedDelayMinutes, setSeedDelayMinutes] = useState<string>("45");
@@ -48,47 +72,19 @@ export function ScenarioLabForm({
   const [avoidCrowdedZones, setAvoidCrowdedZones] = useState<boolean>(true);
   const [includeUnknownFixtures, setIncludeUnknownFixtures] = useState<boolean>(true);
   const [simulateStaleTelemetry, setSimulateStaleTelemetry] = useState<boolean>(false);
-  const [idempotencyKey, setIdempotencyKey] = useState<string>("");
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [keyError, setKeyError] = useState<string | null>(null);
 
-  function applyPreset(nextId: string) {
-    setPresetId(nextId);
-    const found = SCENARIO_LAB_PRESETS.find((p) => p.id === nextId);
-    if (!found) return;
-    setSeverity(found.payload.disruption.severity);
-    setSeedDelayMinutes(String(found.payload.disruption.seed_delay_minutes));
-    setStepFreeRequired(found.payload.passenger_routing_preferences.step_free_required);
-    setAvoidCrowdedZones(found.payload.passenger_routing_preferences.avoid_crowded_zones);
-    setIncludeUnknownFixtures(Boolean(found.payload.include_unknown_fixtures));
-    setSimulateStaleTelemetry(Boolean(found.payload.service_source_timestamp));
-    const matchedRoute = ORIGIN_DEST_OPTIONS.find(
-      (opt) =>
-        opt.origin === found.payload.origin_node_id &&
-        opt.dest === found.payload.destination_node_id
-    );
-    if (matchedRoute) {
-      setRouteKey(matchedRoute.id);
-    }
-    setValidationError(null);
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const currentPayload = useMemo<CreateScenarioRequest>(() => {
     const numericDelay = Number(seedDelayMinutes);
-    if (!Number.isFinite(numericDelay) || numericDelay < 0 || numericDelay > 360) {
-      setValidationError("Seed delay must be a number between 0 and 360 minutes.");
-      return;
-    }
     const route =
       ORIGIN_DEST_OPTIONS.find((opt) => opt.id === routeKey) ?? ORIGIN_DEST_OPTIONS[0];
-    setValidationError(null);
-
-    const payload: CreateScenarioRequest = {
+    return {
       corridor_id: "DEMO-FOG-CORRIDOR-1",
       disruption: {
         disruption_type: "DENSE_WINTER_FOG",
         severity,
-        seed_delay_minutes: numericDelay,
+        seed_delay_minutes: Number.isFinite(numericDelay) ? numericDelay : -1,
         origin_station_id: "DEMO-STN-01",
         affected_service_id: "DEMO-SVC-101",
       },
@@ -110,26 +106,134 @@ export function ScenarioLabForm({
           }
         : {}),
     };
+  }, [
+    avoidCrowdedZones,
+    includeUnknownFixtures,
+    routeKey,
+    seedDelayMinutes,
+    severity,
+    simulateStaleTelemetry,
+    stepFreeRequired,
+  ]);
 
-    const cleanIdem = idempotencyKey.trim() || undefined;
-    await onSubmit(payload, cleanIdem);
+  const [idemState, setIdemState] = useState<IdempotencyTrackerState>(() =>
+    createInitialIdempotencyState(currentPayload)
+  );
+  const [customKeyDraft, setCustomKeyDraft] = useState<string>("");
+
+  // Rotate request key whenever scenario inputs diverge from prior fingerprint
+  useEffect(() => {
+    setIdemState((prev) => {
+      const next = syncIdempotencyForPayload(prev, currentPayload);
+      if (next !== prev) {
+        setCustomKeyDraft("");
+        setKeyError(null);
+      }
+      return next;
+    });
+  }, [currentPayload]);
+
+  // Reflect external 409 conflict notification without auto-resubmitting
+  useEffect(() => {
+    if (idempotencyConflictTrigger > 0) {
+      setIdemState((prev) => markIdempotencyConflict(prev));
+    }
+  }, [idempotencyConflictTrigger]);
+
+  function applyPreset(nextId: string) {
+    setPresetId(nextId);
+    const found = SCENARIO_LAB_PRESETS.find((p) => p.id === nextId);
+    if (!found) return;
+    setSeverity(found.payload.disruption.severity);
+    setSeedDelayMinutes(String(found.payload.disruption.seed_delay_minutes));
+    setStepFreeRequired(found.payload.passenger_routing_preferences.step_free_required);
+    setAvoidCrowdedZones(found.payload.passenger_routing_preferences.avoid_crowded_zones);
+    setIncludeUnknownFixtures(Boolean(found.payload.include_unknown_fixtures));
+    setSimulateStaleTelemetry(Boolean(found.payload.service_source_timestamp));
+    const matchedRoute = ORIGIN_DEST_OPTIONS.find(
+      (opt) =>
+        opt.origin === found.payload.origin_node_id &&
+        opt.dest === found.payload.destination_node_id
+    );
+    if (matchedRoute) {
+      setRouteKey(matchedRoute.id);
+    }
+    setValidationError(null);
+    setKeyError(null);
   }
+
+  function handleGenerateFreshKey() {
+    setIdemState((prev) => rotateIdempotencyKeyManually(prev));
+    setCustomKeyDraft("");
+    setKeyError(null);
+  }
+
+  const effectiveIdempotencyKey = (customKeyDraft.trim() || idemState.activeKey).trim();
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const numericDelay = Number(seedDelayMinutes);
+    if (!Number.isFinite(numericDelay) || numericDelay < 0 || numericDelay > 360) {
+      setValidationError("Seed delay must be a number between 0 and 360 minutes.");
+      delayInputRef.current?.focus();
+      return;
+    }
+    if (!OPAQUE_KEY_RE.test(effectiveIdempotencyKey)) {
+      setKeyError("Request key must be 2-64 alphanumeric, hyphen, or underscore characters.");
+      keyInputRef.current?.focus();
+      return;
+    }
+    setValidationError(null);
+    setKeyError(null);
+
+    const outcome = await onSubmit(currentPayload, effectiveIdempotencyKey);
+    if (outcome === "accepted") {
+      setIdemState((prev) =>
+        markIdempotencySubmitted(prev, currentPayload, effectiveIdempotencyKey)
+      );
+    } else if (outcome === "conflict") {
+      setIdemState((prev) => markIdempotencyConflict(prev));
+    }
+  }
+
+  const isDelayInvalid = Boolean(validationError);
+  const isKeyInvalid = Boolean(keyError);
 
   return (
     <section className="rf-card" aria-labelledby={formTitleId}>
-      <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.75rem" }}>
+      <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.65rem" }}>
         <h2 id={formTitleId} style={{ fontSize: "1.05rem", margin: 0 }}>
-          Scenario Lab — Controlled Synthetic Disruption Inputs
+          Scenario Lab — Controlled Synthetic Inputs
         </h2>
-        <span className="rf-badge rf-badge--warning">SYNTHETIC INPUTS ONLY</span>
+        <span className="rf-badge rf-badge--warning">SYNTHETIC DATA</span>
       </div>
 
-      <p className="rf-muted" style={{ marginBlockStart: 0, fontSize: "0.86rem" }}>
-        Corridor <code>DEMO-FOG-CORRIDOR-1</code> (dataset <code>{DATASET_VERSION}</code>, bundle{" "}
-        <code>{ENGINE_BUNDLE_VERSION}</code>). Submitting sends an asynchronous{" "}
-        <code>POST /v1/scenarios</code> request through API Gateway &rarr; Command Lambda &rarr;
-        EventBridge &rarr; SQS &rarr; Worker Lambda.
+      <p className="rf-muted" style={{ marginBlockStart: 0, fontSize: "0.85rem" }}>
+        Corridor <code>DEMO-FOG-CORRIDOR-1</code> ({DATASET_VERSION}, v{ENGINE_BUNDLE_VERSION}).
+        Submits designated-operator <code>POST /v1/scenarios</code> requests; read-only corridor and
+        station-zone lookups remain public.
       </p>
+
+      {!isAuthenticated && (
+        <div
+          className={isUnauthorizedSession ? "rf-alert rf-alert--critical" : "rf-alert rf-alert--warning"}
+          role="status"
+          style={{ marginBlockEnd: "0.75rem" }}
+        >
+          {isUnauthorizedSession ? (
+            <>
+              <strong>Designated Operator Required:</strong> Non-operator or legacy SRP sessions are
+              rejected on scenario submission. Sign out above and unlock with the designated Command
+              Center Access Code.
+            </>
+          ) : (
+            <>
+              <strong>Sign-In Required:</strong> Unlock the Command Center with a designated
+              operator access code above before running scenarios.
+            </>
+          )}
+        </div>
+      )}
 
       <form onSubmit={(e) => void handleSubmit(e)} noValidate>
         <div className="rf-form-group">
@@ -165,14 +269,17 @@ export function ScenarioLabForm({
           </div>
 
           <div className="rf-form-group">
-            <label htmlFor="rf-seed-delay">Seed Delay at DEMO-STN-01 (minutes)</label>
+            <label htmlFor={delayInputId}>Seed Delay at DEMO-STN-01 (minutes)</label>
             <input
-              id="rf-seed-delay"
+              ref={delayInputRef}
+              id={delayInputId}
               type="number"
               min={0}
               max={360}
               step={1}
               className="rf-input"
+              aria-invalid={isDelayInvalid ? "true" : "false"}
+              aria-describedby={isDelayInvalid ? delayErrorId : undefined}
               value={seedDelayMinutes}
               onChange={(e) => {
                 setSeedDelayMinutes(e.target.value);
@@ -180,6 +287,11 @@ export function ScenarioLabForm({
               }}
               required
             />
+            {validationError && (
+              <div id={delayErrorId} className="rf-field-error" role="alert">
+                {validationError}
+              </div>
+            )}
           </div>
         </div>
 
@@ -200,7 +312,7 @@ export function ScenarioLabForm({
         </div>
 
         <fieldset className="rf-fieldset">
-          <legend>Routing, Unknown-Data & Freshness Controls</legend>
+          <legend>Routing, Unknown-Data &amp; Freshness Controls</legend>
           <div className="rf-check-row">
             <input
               id="rf-step-free"
@@ -209,7 +321,7 @@ export function ScenarioLabForm({
               onChange={(e) => setStepFreeRequired(e.target.checked)}
             />
             <label htmlFor="rf-step-free">
-              Step-free route required (excludes stairs & UNKNOWN lift availability)
+              Step-free route required (excludes stairs &amp; UNKNOWN lift availability)
             </label>
           </div>
           <div className="rf-check-row">
@@ -229,7 +341,7 @@ export function ScenarioLabForm({
               onChange={(e) => setIncludeUnknownFixtures(e.target.checked)}
             />
             <label htmlFor="rf-include-unknown">
-              Include S3 UNKNOWN zone capacity & UNKNOWN baseline fixtures
+              Include S3 UNKNOWN zone capacity &amp; UNKNOWN baseline fixtures
             </label>
           </div>
           <div className="rf-check-row">
@@ -240,31 +352,75 @@ export function ScenarioLabForm({
               onChange={(e) => setSimulateStaleTelemetry(e.target.checked)}
             />
             <label htmlFor="rf-stale-telemetry">
-              Force stale service telemetry timestamp (&gt; 900s old &rarr; Alert Gate SUPPRESS)
+              Simulate outdated service telemetry (&gt; 15 min old)
             </label>
           </div>
         </fieldset>
 
-        <div className="rf-form-group">
-          <label htmlFor="rf-idem-key">
-            Optional HTTP <code>Idempotency-Key</code> (alphanumeric/underscore, zero PII)
-          </label>
-          <input
-            id="rf-idem-key"
-            type="text"
-            className="rf-input rf-mono"
-            placeholder="e.g. demo_submission_01"
-            value={idempotencyKey}
-            onChange={(e) => setIdempotencyKey(e.target.value)}
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-          />
-        </div>
+        <details
+          className="rf-details"
+          style={{ marginBlockEnd: "0.85rem" }}
+          open={idemState.conflictBlocked || isKeyInvalid}
+        >
+          <summary>Advanced Request &amp; Idempotency Key Options</summary>
+          <div className="rf-details-body rf-stack" style={{ gap: "0.55rem" }}>
+            <div className="rf-muted" style={{ fontSize: "0.82rem" }}>
+              Active auto-key: <code>{effectiveIdempotencyKey}</code>. New or changed inputs
+              automatically receive a new unique key; identical retries preserve their key.
+            </div>
+            <div className="rf-form-group" style={{ marginBlockEnd: 0 }}>
+              <label htmlFor={keyInputId}>
+                Optional Manual HTTP <code>Idempotency-Key</code> Override (auto-cleared on input
+                changes)
+              </label>
+              <div className="rf-row">
+                <input
+                  ref={keyInputRef}
+                  id={keyInputId}
+                  type="text"
+                  className="rf-input rf-mono"
+                  style={{ flex: "1 1 220px" }}
+                  placeholder={idemState.activeKey}
+                  aria-invalid={isKeyInvalid ? "true" : "false"}
+                  aria-describedby={isKeyInvalid ? keyErrorId : undefined}
+                  value={customKeyDraft}
+                  onChange={(e) => {
+                    setCustomKeyDraft(e.target.value);
+                    setKeyError(null);
+                  }}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+                <button
+                  type="button"
+                  className="rf-btn"
+                  onClick={handleGenerateFreshKey}
+                >
+                  Generate Fresh Request Key
+                </button>
+              </div>
+              {keyError && (
+                <div id={keyErrorId} className="rf-field-error" role="alert">
+                  {keyError}
+                </div>
+              )}
+            </div>
+          </div>
+        </details>
 
-        {validationError && (
-          <div className="rf-alert rf-alert--critical" role="alert" style={{ marginBlockEnd: "0.75rem" }}>
-            {validationError}
+        {idemState.conflictBlocked && (
+          <div className="rf-alert rf-alert--warning" role="status" style={{ marginBlockEnd: "0.75rem" }}>
+            <strong>Submission Paused:</strong> Generate a fresh request key before submitting
+            changed scenario inputs.{" "}
+            <button
+              type="button"
+              className="rf-btn"
+              style={{ marginInlineStart: "0.5rem" }}
+              onClick={handleGenerateFreshKey}
+            >
+              Generate Fresh Request Key
+            </button>
           </div>
         )}
 
@@ -274,7 +430,7 @@ export function ScenarioLabForm({
             className="rf-btn rf-btn--primary"
             disabled={isSubmitting || !awsConfigured}
           >
-            {isSubmitting ? "Submitting to AWS API..." : "Run Scenario via AWS Pipeline"}
+            {isSubmitting ? "Submitting Scenario..." : "Run Scenario via AWS Pipeline"}
           </button>
           {!awsConfigured && (
             <span className="rf-muted" style={{ fontSize: "0.84rem" }}>

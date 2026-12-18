@@ -379,5 +379,264 @@ class TestDynamoRepositoryStubbed(unittest.TestCase):
             stubber.assert_no_pending_responses()
 
 
+class TestSamTemplateHardeningContract(unittest.TestCase):
+    @staticmethod
+    def _extract_indented_block(content: str, header_line_regex: str) -> str:
+        """Extract the full YAML child block beneath a matching key line using indentation."""
+        import re
+
+        lines = content.splitlines()
+        pattern = re.compile(header_line_regex)
+        for idx, line in enumerate(lines):
+            if pattern.match(line):
+                base_indent = len(line) - len(line.lstrip(" "))
+                block_lines = [line]
+                for child in lines[idx + 1 :]:
+                    stripped = child.strip()
+                    if not stripped or stripped.startswith("#"):
+                        block_lines.append(child)
+                        continue
+                    child_indent = len(child) - len(child.lstrip(" "))
+                    if child_indent <= base_indent:
+                        break
+                    block_lines.append(child)
+                return "\n".join(block_lines)
+        raise AssertionError(f"Could not find YAML block matching {header_line_regex!r}")
+
+    def test_sam_template_privacy_eventbridge_dlq_and_dashboard_controls(self) -> None:
+        template_path = TESTS_DIR.parent.parent / "infrastructure" / "template.yaml"
+        content = template_path.read_text(encoding="utf-8")
+
+        # A. API Gateway access log excludes sourceIp and retains safe fields
+        self.assertNotIn("sourceIp", content)
+        self.assertNotIn('"ip":', content)
+        for required_log_field in ("requestId", "routeKey", "status", "latencyMs"):
+            self.assertIn(required_log_field, content)
+
+        # B. EventBridge target RetryPolicy + DeadLetterConfig + SQS DLQ queue policy
+        self.assertIn("ScenarioProcessingDlqPolicy:", content)
+        self.assertIn("DeadLetterConfig:", content)
+        self.assertIn("RetryPolicy:", content)
+        self.assertIn("MaximumRetryAttempts:", content)
+        self.assertIn("MaximumEventAgeInSeconds:", content)
+        self.assertIn("!GetAtt ScenarioRequestedRule.Arn", content)
+
+        # F. CloudWatch Operations Dashboard uses exact real metrics & dimensions
+        self.assertIn("OperationsDashboard:", content)
+        self.assertIn("DashboardName: RAILFROST-Operations-Dashboard", content)
+        for expected_metric in (
+            '"AWS/ApiGateway", "Count", "ApiId"',
+            '"4xx"',
+            '"5xx"',
+            '"AWS/Lambda", "Invocations", "FunctionName"',
+            '"AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName"',
+            '"ApproximateAgeOfOldestMessage"',
+            '"AWS/DynamoDB", "ConsumedReadCapacityUnits", "TableName"',
+            '"ConsumedWriteCapacityUnits"',
+            '"RAILFROST", "ScenarioAccepted", "service", "railfrost-command"',
+            '"RAILFROST", "ScenarioCompleted", "service", "railfrost-worker"',
+            '"ScenarioDlqExhausted"',
+        ):
+            self.assertIn(expected_metric, content)
+
+    def test_cognito_auth_routes_and_cfn_generated_fixtures_bucket_contract(self) -> None:
+        template_path = TESTS_DIR.parent.parent / "infrastructure" / "template.yaml"
+        content = template_path.read_text(encoding="utf-8")
+
+        # 1. Dual isolated Cognito User Pools (Operator admin-only vs Passenger self-signup) & Authorizers
+        self.assertEqual(content.count("Type: AWS::Cognito::UserPool\n"), 2)
+        op_pool_block = self._extract_indented_block(content, r"^  OperatorUserPool:$")
+        pax_pool_block = self._extract_indented_block(content, r"^  PassengerUserPool:$")
+        self.assertIn("AllowAdminCreateUserOnly: true", op_pool_block)
+        self.assertIn("AllowAdminCreateUserOnly: false", pax_pool_block)
+        http_api_block = self._extract_indented_block(content, r"^  RailfrostHttpApi:$")
+        self.assertEqual(http_api_block.count("OperatorJwtAuthorizer:"), 1)
+        self.assertEqual(http_api_block.count("PassengerJwtAuthorizer:"), 1)
+        self.assertNotIn("DefaultAuthorizer", http_api_block)
+
+        op_auth_block = self._extract_indented_block(
+            http_api_block, r"^          OperatorJwtAuthorizer:$"
+        )
+        pax_auth_block = self._extract_indented_block(
+            http_api_block, r"^          PassengerJwtAuthorizer:$"
+        )
+        self.assertIn(
+            "issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${OperatorUserPool}",
+            op_auth_block,
+        )
+        self.assertIn("- !Ref OperatorCommandClient", op_auth_block)
+        self.assertNotIn("OperatorUserPoolClient", op_auth_block)
+
+        self.assertIn(
+            "issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${PassengerUserPool}",
+            pax_auth_block,
+        )
+        self.assertIn("- !Ref PassengerUserPoolClient", pax_auth_block)
+        self.assertNotIn("OperatorCommandClient", pax_auth_block)
+        self.assertNotIn("OperatorUserPoolClient", pax_auth_block)
+
+        # Legacy OperatorUserPool & OperatorUserPoolClient remain declared (zero destructive removal)
+        legacy_op_client = self._extract_indented_block(content, r"^  OperatorUserPoolClient:$")
+        self.assertIn("UserPoolId: !Ref OperatorUserPool", legacy_op_client)
+        self.assertIn("ALLOW_USER_SRP_AUTH", legacy_op_client)
+        cmd_client = self._extract_indented_block(content, r"^  OperatorCommandClient:$")
+        self.assertIn("ALLOW_CUSTOM_AUTH", cmd_client)
+
+        # 2. Protected routes (POST /v1/scenarios + operator routes) vs public GET routes
+        cmd_block = self._extract_indented_block(content, r"^  CommandFunction:$")
+        post_scenario_block = self._extract_indented_block(cmd_block, r"^        PostScenario:$")
+        self.assertIn("Path: /v1/scenarios", post_scenario_block)
+        self.assertIn("Method: POST", post_scenario_block)
+        self.assertIn("Authorizer: OperatorJwtAuthorizer", post_scenario_block)
+
+        for public_event in ("GetScenario", "GetCorridor", "GetStationZones"):
+            route_block = self._extract_indented_block(
+                cmd_block, rf"^        {public_event}:$"
+            )
+            self.assertIn("Method: GET", route_block)
+            self.assertNotIn("Authorizer:", route_block)
+            self.assertNotIn("Auth:", route_block)
+
+        for operator_event in (
+            "GetOperatorOverview",
+            "AcknowledgeScenario",
+            "StartOperatorSimulation",
+            "StopOperatorSimulation",
+            "PauseOperatorSimulation",
+            "ResumeOperatorSimulation",
+            "ListOperatorSimulations",
+            "GetOperatorSimulationDetail",
+        ):
+            op_block = self._extract_indented_block(
+                cmd_block, rf"^        {operator_event}:$"
+            )
+            self.assertIn("Authorizer: OperatorJwtAuthorizer", op_block)
+
+        for pax_event in (
+            "PassengerJoinJourney",
+            "PassengerListJourneys",
+            "PassengerGetJourney",
+        ):
+            px_block = self._extract_indented_block(
+                cmd_block, rf"^        {pax_event}:$"
+            )
+            self.assertIn("Authorizer: PassengerJwtAuthorizer", px_block)
+
+        # 3. CloudFormation-generated fixtures bucket (no fixed BucketName), security controls preserved
+        bucket_block = self._extract_indented_block(content, r"^  RailfrostFixturesBucket:$")
+        self.assertNotIn("BucketName:", bucket_block)
+        for control in (
+            "BlockPublicAcls: true",
+            "BlockPublicPolicy: true",
+            "IgnorePublicAcls: true",
+            "RestrictPublicBuckets: true",
+            "Status: Enabled",
+            "SSEAlgorithm: AES256",
+        ):
+            self.assertIn(control, bucket_block)
+
+        bucket_policy_block = self._extract_indented_block(
+            content, r"^  RailfrostFixturesBucketPolicy:$"
+        )
+        self.assertIn("Bucket: !Ref RailfrostFixturesBucket", bucket_policy_block)
+        self.assertIn("aws:SecureTransport: false", bucket_policy_block)
+
+        # 4. Lambda env vars, IAM read policies, and Outputs resolve via CloudFormation intrinsics
+        wkr_block = self._extract_indented_block(content, r"^  WorkerFunction:$")
+        self.assertIn("RAILFROST_FIXTURES_BUCKET: !Ref RailfrostFixturesBucket", cmd_block)
+        self.assertIn("RAILFROST_FIXTURES_BUCKET: !Ref RailfrostFixturesBucket", wkr_block)
+        outputs_block = self._extract_indented_block(content, r"^Outputs:$")
+        planned_bucket_block = self._extract_indented_block(
+            outputs_block, r"^  PlannedFixturesBucketName:$"
+        )
+        self.assertIn("Value: !Ref RailfrostFixturesBucket", planned_bucket_block)
+        self.assertIn("Resource: !Sub ${RailfrostFixturesBucket.Arn}/${DatasetVersion}/*", content)
+
+    def test_iam_least_privilege_sqs_timeouts_cognito_permissions_and_bedrock_apac(self) -> None:
+        from railfrost.repositories.dynamo_keys import operator_code_challenge_key
+
+        template_path = TESTS_DIR.parent.parent / "infrastructure" / "template.yaml"
+        content = template_path.read_text(encoding="utf-8")
+
+        # 1. PassengerPostConfirmation uses exact PassengerUserPool ARN in separate policy (NO region wildcard)
+        self.assertNotIn("userpool/${AWS::Region}_*", content)
+        pax_pol_block = self._extract_indented_block(
+            content, r"^  PassengerPostConfirmationGroupPolicy:$"
+        )
+        self.assertIn("Type: AWS::IAM::Policy", pax_pol_block)
+        self.assertIn("- !Ref PassengerPostConfirmationRole", pax_pol_block)
+        self.assertIn("Resource: !GetAtt PassengerUserPool.Arn", pax_pol_block)
+
+        # 2. Every Cognito trigger has exact AWS::Lambda::Permission scoped to cognito-idp.amazonaws.com & SourceArn
+        for perm_name, fn_name, pool_name in (
+            ("PassengerPostConfirmationPermission", "PassengerPostConfirmationFunction", "PassengerUserPool"),
+            ("OperatorDefineAuthPermission", "OperatorDefineAuthFunction", "OperatorUserPool"),
+            ("OperatorCreateAuthPermission", "OperatorCreateAuthFunction", "OperatorUserPool"),
+            ("OperatorVerifyAuthPermission", "OperatorVerifyAuthFunction", "OperatorUserPool"),
+        ):
+            perm_block = self._extract_indented_block(content, rf"^  {perm_name}:$")
+            self.assertIn("Principal: cognito-idp.amazonaws.com", perm_block)
+            self.assertIn(f"FunctionName: !GetAtt {fn_name}.Arn", perm_block)
+            self.assertIn(f"SourceArn: !GetAtt {pool_name}.Arn", perm_block)
+
+        # 3. OperatorVerifyAuthRole OP_AUTH#* LeadingKeys aligns strictly with dynamo_keys
+        op_verify_role = self._extract_indented_block(content, r"^  OperatorVerifyAuthRole:$")
+        self.assertIn("- OP_AUTH#*", op_verify_role)
+        self.assertTrue(operator_code_challenge_key("CURRENT")["PK"].startswith("OP_AUTH#"))
+
+        # 4. SQS 6x Lambda timeouts + maxReceiveCount >= 5 + aws:SourceAccount conditions + DLQ timeout
+        dlq_block = self._extract_indented_block(content, r"^  ScenarioProcessingDLQ:$")
+        self.assertIn("VisibilityTimeout: 120", dlq_block)
+
+        proc_q = self._extract_indented_block(content, r"^  ScenarioProcessingQueue:$")
+        self.assertIn("VisibilityTimeout: 120", proc_q)
+        self.assertIn("maxReceiveCount: 5", proc_q)
+
+        cyc_q = self._extract_indented_block(content, r"^  SimulationCycleQueue:$")
+        self.assertIn("VisibilityTimeout: 540", cyc_q)
+        self.assertIn("maxReceiveCount: 5", cyc_q)
+
+        # CommandFunction passes operator client/username & passenger client env vars
+        cmd_block = self._extract_indented_block(content, r"^  CommandFunction:$")
+        self.assertIn("RAILFROST_OPERATOR_USERNAME: !Ref DesignatedOperatorUsername", cmd_block)
+        self.assertIn("RAILFROST_OPERATOR_COMMAND_CLIENT_ID: !Ref OperatorCommandClient", cmd_block)
+        self.assertIn("RAILFROST_PASSENGER_CLIENT_ID: !Ref PassengerUserPoolClient", cmd_block)
+
+        for pol_name in ("ScenarioProcessingDlqPolicy", "ScenarioProcessingQueuePolicy"):
+            q_pol = self._extract_indented_block(content, rf"^  {pol_name}:$")
+            self.assertIn("aws:SourceArn: !GetAtt ScenarioRequestedRule.Arn", q_pol)
+            self.assertIn("aws:SourceAccount: !Ref AWS::AccountId", q_pol)
+
+        # 5. Bedrock InvokeModel uses exact 6 APAC destination regions (zero global '*' wildcard)
+        sim_role = self._extract_indented_block(content, r"^  SimulationControllerRole:$")
+        self.assertNotIn("bedrock:*::foundation-model", sim_role)
+        for region_code in (
+            "ap-south-1",
+            "ap-southeast-1",
+            "ap-southeast-2",
+            "ap-northeast-1",
+            "ap-northeast-2",
+            "ap-northeast-3",
+        ):
+            self.assertIn(
+                f"!Sub arn:${{AWS::Partition}}:bedrock:{region_code}::foundation-model/amazon.nova-lite-v1:0",
+                sim_role,
+            )
+
+        # 6. SageMaker Scikit-Learn container startup fix & rollback log preservation
+        params_block = self._extract_indented_block(content, r"^  SageMakerModelDataKey:$")
+        self.assertIn("Default: ml/rf-delay-gbdt-v3.0.1/model.tar.gz", params_block)
+
+        sm_log_group = self._extract_indented_block(content, r"^  DelayForecastEndpointLogGroup:$")
+        self.assertIn("DeletionPolicy: Retain", sm_log_group)
+        self.assertIn("UpdateReplacePolicy: Retain", sm_log_group)
+
+        sm_model = self._extract_indented_block(content, r"^  DelayForecastModel:$")
+        self.assertIn("SAGEMAKER_PROGRAM: inference.py", sm_model)
+        self.assertIn("SAGEMAKER_SUBMIT_DIRECTORY: /opt/ml/model/code", sm_model)
+        self.assertIn("SAGEMAKER_CONTAINER_LOG_LEVEL: '20'", sm_model)
+        self.assertIn("SAGEMAKER_REGION: !Ref AWS::Region", sm_model)
+
+
 if __name__ == "__main__":
     unittest.main()

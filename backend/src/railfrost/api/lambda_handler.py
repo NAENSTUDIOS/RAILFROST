@@ -1,10 +1,13 @@
 """AWS Lambda HTTP API Gateway v2 handler for RAILFROST Command & Read endpoints.
 
-Implements the six approved RAILFROST v2.0 HTTP routes behind Amazon API
-Gateway HTTP API, persisting accepted scenario state in DynamoDB, loading
-fixtures strictly from private S3, publishing ``ScenarioRequested`` events to
-EventBridge with explicit entry verification, and enforcing Cognito JWT
-``operator`` group authorization on privileged routes.
+Implements the RAILFROST v3.0 HTTP routes behind Amazon API Gateway HTTP API,
+persisting accepted scenario state in DynamoDB, loading fixtures strictly from
+private S3, publishing ``ScenarioRequested`` events to EventBridge with explicit
+entry verification, enforcing fail-closed Cognito JWT designated operator
+identity + ``OperatorCommandClient`` audience + ``operator`` group on scenario
+submission and operator endpoints, isolating passenger accounts via
+``PassengerJwtAuthorizer`` + ``passenger`` group, and keeping read-only GET
+routes public.
 """
 
 from __future__ import annotations
@@ -36,9 +39,21 @@ from railfrost.domain.constants import (
     DataMode,
     DisruptionSeverity,
     ENGINE_BUNDLE_VERSION,
+    MAX_DAILY_AI_CALLS,
+    MAX_DAILY_AI_CALLS_CEILING,
+    MAX_DAILY_SIMULATION_CYCLES,
+    MAX_DAILY_SIMULATION_CYCLES_CEILING,
+    MAX_DAILY_SIMULATION_RUNS,
+    MAX_DAILY_SIMULATION_RUNS_CEILING,
     MAX_HTTP_PAYLOAD_BYTES,
+    MAX_MONTHLY_AI_CALLS,
+    MAX_MONTHLY_AI_CALLS_CEILING,
+    MAX_MONTHLY_SIMULATION_CYCLES,
+    MAX_MONTHLY_SIMULATION_CYCLES_CEILING,
     PipelineStage,
     SCHEMA_VERSION,
+    SIMULATION_BUNDLE_VERSION,
+    SIMULATION_DATASET_VERSION,
     ScenarioLifecycleState,
 )
 from railfrost.domain.exceptions import (
@@ -50,6 +65,7 @@ from railfrost.domain.exceptions import (
     PayloadTooLargeError,
     PersistenceError,
     PrivacyViolationError,
+    QuotaExceededError,
     RailfrostError,
     ResourceNotFoundError,
     UnauthorizedError,
@@ -67,6 +83,11 @@ from railfrost.provenance.freshness import (
 from railfrost.provenance.hashing import canonical_json_dumps
 from railfrost.repositories.dynamo_repo import DynamoDBScenarioRepository
 from railfrost.repositories.s3_fixtures import CorridorDatasetBundle, S3FixtureRepository
+from railfrost.repositories.simulation_repo import (
+    SimulationRepository,
+    generate_journey_access_code,
+)
+from railfrost.schemas.simulation import CycleIncidentPlan, parse_simulation_run_config
 from railfrost.schemas.scenario import (
     DisruptionSpec,
     PassengerRoutingPreferences,
@@ -91,6 +112,17 @@ _RE_STATION_ZONES = re.compile(r"^/v1/stations/(?P<station_id>[^/]+)/zones$")
 _RE_OPERATOR_ACK = re.compile(
     r"^/v1/operator/scenarios/(?P<scenario_id>[^/]+)/acknowledge$"
 )
+_RE_OPERATOR_SIM_STOP = re.compile(
+    r"^/v1(?:/operator)?/simulations/(?P<run_id>[^/]+)/stop$"
+)
+_RE_OPERATOR_SIM_PAUSE = re.compile(
+    r"^/v1(?:/operator)?/simulations/(?P<run_id>[^/]+)/pause$"
+)
+_RE_OPERATOR_SIM_RESUME = re.compile(
+    r"^/v1(?:/operator)?/simulations/(?P<run_id>[^/]+)/resume$"
+)
+_RE_OPERATOR_SIM_RUN = re.compile(r"^/v1/operator/simulations/(?P<run_id>[^/]+)$")
+_RE_PASSENGER_JOURNEY = re.compile(r"^/v1/passenger/journeys/(?P<run_id>[^/]+)$")
 
 _STATUS_MAP: tuple[tuple[type[RailfrostError], int], ...] = (
     (UnauthorizedError, 401),
@@ -99,6 +131,7 @@ _STATUS_MAP: tuple[tuple[type[RailfrostError], int], ...] = (
     (IdempotencyConflictError, 409),
     (PayloadTooLargeError, 413),
     (UnsupportedMediaTypeError, 415),
+    (QuotaExceededError, 429),
     (EventPublishError, 502),
     (DatasetLoadError, 502),
     (PersistenceError, 503),
@@ -119,6 +152,17 @@ def _default_id_factory(prefix: str) -> str:
     return f"{prefix}_{uuid4().hex[:16]}"
 
 
+def _bounded_int_env(name: str, default: int, *, ceiling: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return default
+    return max(1, min(ceiling, parsed))
+
+
 @dataclass(slots=True)
 class CommandRuntime:
     """Dependency container for Command & Read Lambda HTTP API routes."""
@@ -136,6 +180,25 @@ class CommandRuntime:
     expected_engine_bundle_version: str = ENGINE_BUNDLE_VERSION
     now_fn: Callable[[], str] = _utc_now_iso
     id_factory: Callable[[str], str] = _default_id_factory
+    expected_operator_username: str = "railfrost-command-operator"
+    expected_operator_client_id: str = "operator-command-client"
+    expected_passenger_client_id: str = "passenger-user-client"
+    sim_repo: SimulationRepository | None = None
+    sim_cycle_queue_url: str | None = None
+    max_daily_sim_runs: int = MAX_DAILY_SIMULATION_RUNS
+    max_daily_sim_cycles: int = MAX_DAILY_SIMULATION_CYCLES
+    max_daily_ai_calls: int = MAX_DAILY_AI_CALLS
+    max_monthly_sim_cycles: int = MAX_MONTHLY_SIMULATION_CYCLES
+    max_monthly_ai_calls: int = MAX_MONTHLY_AI_CALLS
+
+    def get_sim_repo(self) -> SimulationRepository:
+        if self.sim_repo is not None:
+            return self.sim_repo
+        return SimulationRepository(
+            table_name=self.table_name,
+            dynamodb_client=self.repo.client,
+            region_name=self.region_name,
+        )
 
     @classmethod
     def from_env(
@@ -153,6 +216,7 @@ class CommandRuntime:
         fixtures_bucket = os.environ.get("RAILFROST_FIXTURES_BUCKET", "").strip()
         event_bus_name = os.environ.get("RAILFROST_EVENT_BUS_NAME", "").strip()
         dlq_url = os.environ.get("RAILFROST_DLQ_URL", "").strip() or None
+        sim_cycle_queue_url = os.environ.get("RAILFROST_SIM_CYCLE_QUEUE_URL", "").strip() or None
         expected_dataset = (
             os.environ.get("RAILFROST_DATASET_VERSION", DATASET_VERSION).strip()
             or DATASET_VERSION
@@ -161,12 +225,30 @@ class CommandRuntime:
             os.environ.get("RAILFROST_ENGINE_BUNDLE_VERSION", ENGINE_BUNDLE_VERSION).strip()
             or ENGINE_BUNDLE_VERSION
         )
+        in_lambda = bool(os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "").strip())
+        expected_op_username = (
+            os.environ["RAILFROST_OPERATOR_USERNAME"].strip()
+            if "RAILFROST_OPERATOR_USERNAME" in os.environ
+            else ("" if in_lambda else "railfrost-command-operator")
+        )
+        expected_op_client_id = (
+            os.environ["RAILFROST_OPERATOR_COMMAND_CLIENT_ID"].strip()
+            if "RAILFROST_OPERATOR_COMMAND_CLIENT_ID" in os.environ
+            else ("" if in_lambda else "operator-command-client")
+        )
+        expected_pax_client_id = (
+            os.environ["RAILFROST_PASSENGER_CLIENT_ID"].strip()
+            if "RAILFROST_PASSENGER_CLIENT_ID" in os.environ
+            else ("" if in_lambda else "passenger-user-client")
+        )
 
         ddb = dynamodb_client or boto3.client("dynamodb", region_name=region_name)
         s3 = s3_client or boto3.client("s3", region_name=region_name)
         eb = events_client or boto3.client("events", region_name=region_name)
         sqs = sqs_client or (
-            boto3.client("sqs", region_name=region_name) if dlq_url else None
+            boto3.client("sqs", region_name=region_name)
+            if (dlq_url or sim_cycle_queue_url)
+            else None
         )
 
         return cls(
@@ -195,6 +277,42 @@ class CommandRuntime:
             expected_engine_bundle_version=expected_bundle,
             now_fn=now_fn,
             id_factory=id_factory,
+            expected_operator_username=expected_op_username,
+            expected_operator_client_id=expected_op_client_id,
+            expected_passenger_client_id=expected_pax_client_id,
+            sim_repo=SimulationRepository(
+                table_name=table_name,
+                dynamodb_client=ddb,
+                region_name=region_name,
+            )
+            if table_name
+            else None,
+            sim_cycle_queue_url=sim_cycle_queue_url,
+            max_daily_sim_runs=_bounded_int_env(
+                "RAILFROST_MAX_DAILY_SIM_RUNS",
+                MAX_DAILY_SIMULATION_RUNS,
+                ceiling=MAX_DAILY_SIMULATION_RUNS_CEILING,
+            ),
+            max_daily_sim_cycles=_bounded_int_env(
+                "RAILFROST_MAX_DAILY_SIM_CYCLES",
+                MAX_DAILY_SIMULATION_CYCLES,
+                ceiling=MAX_DAILY_SIMULATION_CYCLES_CEILING,
+            ),
+            max_daily_ai_calls=_bounded_int_env(
+                "RAILFROST_MAX_DAILY_AI_CALLS",
+                MAX_DAILY_AI_CALLS,
+                ceiling=MAX_DAILY_AI_CALLS_CEILING,
+            ),
+            max_monthly_sim_cycles=_bounded_int_env(
+                "RAILFROST_MAX_MONTHLY_SIM_CYCLES",
+                MAX_MONTHLY_SIMULATION_CYCLES,
+                ceiling=MAX_MONTHLY_SIMULATION_CYCLES_CEILING,
+            ),
+            max_monthly_ai_calls=_bounded_int_env(
+                "RAILFROST_MAX_MONTHLY_AI_CALLS",
+                MAX_MONTHLY_AI_CALLS,
+                ceiling=MAX_MONTHLY_AI_CALLS_CEILING,
+            ),
         )
 
 
@@ -289,8 +407,14 @@ def _parse_cognito_groups(raw_groups: Any) -> set[str]:
     if raw_groups is None:
         return set()
     if isinstance(raw_groups, (list, tuple, set)):
-        return {str(g).strip() for g in raw_groups if str(g).strip()}
-    text = str(raw_groups).strip()
+        out: set[str] = set()
+        for item in raw_groups:
+            if isinstance(item, str) and item.strip():
+                out.add(item.strip())
+        return out
+    if not isinstance(raw_groups, str):
+        return set()
+    text = raw_groups.strip()
     if not text:
         return set()
     if text.startswith("[") and text.endswith("]"):
@@ -302,28 +426,194 @@ def _parse_cognito_groups(raw_groups: Any) -> set[str]:
     return {t for t in re.split(r"[\s,]+", text) if t}
 
 
-def _require_operator_jwt(event: Mapping[str, Any]) -> str:
-    """Validate Cognito JWT claims and 'operator' group membership without logging tokens."""
+def _require_authenticated_jwt(event: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Validate Cognito JWT claims presence without logging subjects or tokens."""
     req_ctx = event.get("requestContext")
     if not isinstance(req_ctx, Mapping):
-        raise UnauthorizedError("UNAUTHORIZED", "Operator authentication is required.")
+        raise UnauthorizedError("UNAUTHORIZED", "Cognito user authentication is required.")
     authorizer = req_ctx.get("authorizer")
     if not isinstance(authorizer, Mapping):
-        raise UnauthorizedError("UNAUTHORIZED", "Operator authentication is required.")
+        raise UnauthorizedError("UNAUTHORIZED", "Cognito user authentication is required.")
     jwt_block = authorizer.get("jwt")
     if not isinstance(jwt_block, Mapping):
-        raise UnauthorizedError("UNAUTHORIZED", "Operator JWT claims are missing.")
+        raise UnauthorizedError("UNAUTHORIZED", "Cognito JWT claims are missing.")
     claims = jwt_block.get("claims")
-    if not isinstance(claims, Mapping) or not str(claims.get("sub", "")).strip():
-        raise UnauthorizedError("UNAUTHORIZED", "Operator JWT subject claim is missing.")
+    if not isinstance(claims, Mapping):
+        raise UnauthorizedError("UNAUTHORIZED", "Cognito JWT claims are malformed.")
+    sub = claims.get("sub")
+    if not isinstance(sub, str) or not sub.strip():
+        raise UnauthorizedError("UNAUTHORIZED", "Cognito JWT subject claim is missing.")
+    return claims
 
+
+def _extract_cognito_username_claim(claims: Mapping[str, Any]) -> str | None:
+    """Extract designated username from Cognito ID/Access claims safely."""
+    has_cog_user = "cognito:username" in claims and claims.get("cognito:username") is not None
+    has_user = "username" in claims and claims.get("username") is not None
+    cog_user: str | None = None
+    plain_user: str | None = None
+
+    if has_cog_user:
+        raw = claims.get("cognito:username")
+        if not isinstance(raw, str) or not raw.strip():
+            raise ForbiddenError(
+                "DESIGNATED_OPERATOR_REQUIRED",
+                "Token username claim is missing or malformed.",
+            )
+        cog_user = raw.strip()
+    if has_user:
+        raw = claims.get("username")
+        if not isinstance(raw, str) or not raw.strip():
+            raise ForbiddenError(
+                "DESIGNATED_OPERATOR_REQUIRED",
+                "Token username claim is missing or malformed.",
+            )
+        plain_user = raw.strip()
+    if cog_user is not None and plain_user is not None and cog_user != plain_user:
+        raise ForbiddenError(
+            "DESIGNATED_OPERATOR_REQUIRED",
+            "Token username claims are inconsistent.",
+        )
+    return cog_user if cog_user is not None else plain_user
+
+
+def _verify_token_client_audience(
+    claims: Mapping[str, Any],
+    expected_client_id: str,
+    *,
+    error_code: str,
+    error_message: str,
+    allow_omitted: bool = False,
+) -> None:
+    """Fail-closed validation of Cognito aud / client_id claims."""
+    raw_token_use = claims.get("token_use")
+    token_use: str | None = None
+    if raw_token_use is not None:
+        if not isinstance(raw_token_use, str) or raw_token_use.strip() not in {"id", "access"}:
+            raise ForbiddenError(error_code, error_message)
+        token_use = raw_token_use.strip()
+
+    has_aud = "aud" in claims and claims.get("aud") is not None
+    has_cid = "client_id" in claims and claims.get("client_id") is not None
+    aud_values: list[str] = []
+    client_id_val: str | None = None
+
+    if has_aud:
+        raw_aud = claims.get("aud")
+        if isinstance(raw_aud, str):
+            if not raw_aud.strip():
+                raise ForbiddenError(error_code, error_message)
+            aud_values = [raw_aud.strip()]
+        elif isinstance(raw_aud, (list, tuple)) and len(raw_aud) > 0:
+            for entry in raw_aud:
+                if not isinstance(entry, str) or not entry.strip():
+                    raise ForbiddenError(error_code, error_message)
+                aud_values.append(entry.strip())
+        else:
+            raise ForbiddenError(error_code, error_message)
+
+    if has_cid:
+        raw_cid = claims.get("client_id")
+        if not isinstance(raw_cid, str) or not raw_cid.strip():
+            raise ForbiddenError(error_code, error_message)
+        client_id_val = raw_cid.strip()
+
+    if not aud_values and client_id_val is None:
+        if allow_omitted:
+            return
+        raise ForbiddenError(error_code, error_message)
+
+    if aud_values and client_id_val is not None and client_id_val not in aud_values:
+        raise ForbiddenError(error_code, error_message)
+
+    if token_use == "id":
+        if not aud_values or expected_client_id not in aud_values:
+            raise ForbiddenError(error_code, error_message)
+        return
+    if token_use == "access":
+        if client_id_val != expected_client_id:
+            raise ForbiddenError(error_code, error_message)
+        return
+
+    if aud_values and expected_client_id not in aud_values:
+        raise ForbiddenError(error_code, error_message)
+    if client_id_val is not None and client_id_val != expected_client_id:
+        raise ForbiddenError(error_code, error_message)
+
+
+def _require_operator_jwt(
+    event: Mapping[str, Any], runtime: CommandRuntime | None = None
+) -> str:
+    """Validate Cognito JWT claims, designated identity, Command client, and 'operator' group."""
+    claims = _require_authenticated_jwt(event)
     groups = _parse_cognito_groups(claims.get("cognito:groups"))
     if "operator" not in groups:
         raise ForbiddenError(
             "OPERATOR_GROUP_REQUIRED",
             "Authenticated account does not belong to the 'operator' group.",
         )
+
+    if runtime is None:
+        raise ForbiddenError(
+            "OPERATOR_AUTH_MISCONFIGURED",
+            "Operator command authorization runtime configuration is unavailable.",
+        )
+    expected_username = runtime.expected_operator_username.strip()
+    expected_client_id = runtime.expected_operator_client_id.strip()
+    if not expected_username or not expected_client_id:
+        raise ForbiddenError(
+            "OPERATOR_AUTH_MISCONFIGURED",
+            "Designated operator username or Command Center client ID is not configured.",
+        )
+
+    _verify_token_client_audience(
+        claims,
+        expected_client_id,
+        error_code="OPERATOR_CLIENT_REQUIRED",
+        error_message="Token was not issued for the designated Command Center client.",
+        allow_omitted=False,
+    )
+
+    username = _extract_cognito_username_claim(claims)
+    if username != expected_username:
+        raise ForbiddenError(
+            "DESIGNATED_OPERATOR_REQUIRED",
+            "Authenticated identity does not match the designated Command Center operator.",
+        )
     return "operator"
+
+
+def _require_passenger_jwt(
+    event: Mapping[str, Any], runtime: CommandRuntime | None = None
+) -> str:
+    """Validate Cognito JWT claims and strict 'passenger' group isolation without logging sub."""
+    claims = _require_authenticated_jwt(event)
+    groups = _parse_cognito_groups(claims.get("cognito:groups"))
+    if "passenger" not in groups:
+        raise ForbiddenError(
+            "PASSENGER_GROUP_REQUIRED",
+            "Authenticated account does not belong to the 'passenger' group.",
+        )
+    if runtime is not None:
+        expected_pax_client_id = runtime.expected_passenger_client_id.strip()
+        in_lambda = bool(os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "").strip())
+        if expected_pax_client_id:
+            _verify_token_client_audience(
+                claims,
+                expected_pax_client_id,
+                error_code="PASSENGER_CLIENT_REQUIRED",
+                error_message="Token was not issued for the designated Passenger application client.",
+                allow_omitted=not in_lambda,
+            )
+        elif in_lambda:
+            raise ForbiddenError(
+                "PASSENGER_CLIENT_REQUIRED",
+                "Passenger application client ID is not configured.",
+            )
+    passenger_sub = str(claims.get("sub", "")).strip()
+    if not passenger_sub:
+        raise UnauthorizedError("UNAUTHORIZED", "Cognito passenger subject is missing.")
+    return passenger_sub
 
 
 def _build_read_provenance(
@@ -642,6 +932,7 @@ def _handle_post_scenarios(
     headers: Mapping[str, str],
     runtime: CommandRuntime,
 ) -> dict[str, Any]:
+    _require_operator_jwt(event, runtime)
     body = _parse_json_body(event, headers)
     now_utc = normalize_utc_iso8601(runtime.now_fn())
     scenario_id = validate_opaque_id(
@@ -882,11 +1173,13 @@ def _handle_get_corridor(
         (query_params.get("dataset_version") if isinstance(query_params, Mapping) else None)
         or runtime.expected_dataset_version
     ).strip()
-    if requested_version != runtime.expected_dataset_version:
+    if requested_version not in {runtime.expected_dataset_version, SIMULATION_DATASET_VERSION}:
         raise ContractValidationError(
             "UNSUPPORTED_DATASET_VERSION",
             f"Unsupported dataset_version '{requested_version}'.",
         )
+    if requested_version == SIMULATION_DATASET_VERSION:
+        _require_operator_jwt(event, runtime)
     bundle = runtime.s3_repo.load_dataset_bundle(requested_version)
     corridor_payload = bundle.get_corridor_payload(clean_corridor)
     now_utc = normalize_utc_iso8601(runtime.now_fn())
@@ -914,11 +1207,13 @@ def _handle_get_station_zones(
         (query_params.get("dataset_version") if isinstance(query_params, Mapping) else None)
         or runtime.expected_dataset_version
     ).strip()
-    if requested_version != runtime.expected_dataset_version:
+    if requested_version not in {runtime.expected_dataset_version, SIMULATION_DATASET_VERSION}:
         raise ContractValidationError(
             "UNSUPPORTED_DATASET_VERSION",
             f"Unsupported dataset_version '{requested_version}'.",
         )
+    if requested_version == SIMULATION_DATASET_VERSION:
+        _require_operator_jwt(event, runtime)
     bundle = runtime.s3_repo.load_dataset_bundle(requested_version)
     zones_payload = bundle.get_station_zones_payload(clean_station)
     now_utc = normalize_utc_iso8601(runtime.now_fn())
@@ -938,7 +1233,7 @@ def _handle_get_station_zones(
 def _handle_operator_overview(
     event: Mapping[str, Any], runtime: CommandRuntime
 ) -> dict[str, Any]:
-    _require_operator_jwt(event)
+    _require_operator_jwt(event, runtime)
     query_params = event.get("queryStringParameters") or {}
     raw_limit = (
         query_params.get("limit", 25) if isinstance(query_params, Mapping) else 25
@@ -952,12 +1247,17 @@ def _handle_operator_overview(
 
     items = runtime.repo.list_operator_overview(limit=limit)
     dlq_archived = runtime.repo.list_dlq_archived_events(limit=limit)
+    dlq_sim_cycles = [
+        item for item in dlq_archived if item.get("entity_type") == "SIMULATION_CYCLE_DLQ"
+    ]
     now_utc = normalize_utc_iso8601(runtime.now_fn())
 
     dlq_status: dict[str, Any] = {
         "configured": bool(runtime.dlq_url),
         "archived_dlq_count": len(dlq_archived),
+        "archived_simulation_dlq_count": len(dlq_sim_cycles),
         "dlq_exhausted_scenarios": dlq_archived,
+        "dlq_exhausted_simulation_cycles": dlq_sim_cycles,
     }
     if runtime.sqs_client is not None and runtime.dlq_url:
         try:
@@ -1020,7 +1320,7 @@ def _handle_operator_acknowledge(
     headers: Mapping[str, str],
     runtime: CommandRuntime,
 ) -> dict[str, Any]:
-    role = _require_operator_jwt(event)
+    role = _require_operator_jwt(event, runtime)
     clean_id = validate_opaque_id(scenario_id, field_name="scenarioId")
     body = _parse_json_body(event, headers)
 
@@ -1197,6 +1497,607 @@ def _handle_operator_acknowledge(
     return _json_response(200, response_payload)
 
 
+def _sim_provenance(
+    *, payload: Mapping[str, Any], generated_at: str, freshness: FreshnessStatus = FreshnessStatus.FRESH
+) -> dict[str, Any]:
+    digest = hashlib.sha256(canonical_json_dumps(payload).encode("utf-8")).hexdigest()
+    return ProvenanceEnvelope(
+        data_mode=DataMode.SIMULATED,
+        dataset_version=SIMULATION_DATASET_VERSION,
+        engine_bundle_version=SIMULATION_BUNDLE_VERSION,
+        generated_at=normalize_utc_iso8601(generated_at),
+        input_hash=digest,
+        freshness_status=freshness,
+        limitations=[
+            "Synthetic 5-train, 2-platform, 500-passenger corridor simulation; no live Indian Railways/NTES/CRIS telemetry.",
+            "SageMaker GBDT forecasts and Bedrock analyses are bounded simulation tools; Alert Gate retains deterministic passenger gating.",
+        ],
+    ).to_dict()
+
+
+def _sanitize_operator_record(record: Mapping[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, val in record.items():
+        if key in {"PK", "SK", "expires_at", "journey_code_hash", "journey_access_code"}:
+            continue
+        if isinstance(val, Mapping):
+            out[key] = _sanitize_operator_record(val)
+        elif isinstance(val, list):
+            out[key] = [
+                _sanitize_operator_record(item) if isinstance(item, Mapping) else item
+                for item in val
+            ]
+        else:
+            out[key] = val
+    return out
+
+
+def _sanitize_passenger_service_updates(raw_services: Any) -> list[dict[str, Any]]:
+    """Return at most 2 passenger-friendly service advisories without internal IDs or fleet counts."""
+    if not isinstance(raw_services, list):
+        return []
+    sanitized: list[dict[str, Any]] = []
+    for item in raw_services[:2]:
+        if not isinstance(item, Mapping):
+            continue
+        label = str(item.get("service_label") or item.get("service_name") or "Corridor Service").strip()
+        if label.upper().startswith("DEMO-SVC-") or not label:
+            label = "Corridor Train Service"
+        entry: dict[str, Any] = {"service_label": label}
+        delay_val = item.get("predicted_hub_delay_minutes", item.get("delay_minutes"))
+        if delay_val is not None:
+            entry["predicted_hub_delay_minutes"] = delay_val
+        arrival_val = item.get("predicted_arrival_utc")
+        if isinstance(arrival_val, str) and arrival_val.strip():
+            entry["predicted_arrival_utc"] = arrival_val.strip()
+        sanitized.append(entry)
+    return sanitized
+
+
+def _sanitize_passenger_run_summary(
+    meta: Mapping[str, Any], *, joined_record: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Strictly project human-safe journey guidance scoped to the passenger without internal simulation config."""
+    raw_view = meta.get("latest_passenger_view")
+    advisory: dict[str, Any] | None = None
+    safe_disclosure = (
+        "Synthetic corridor demonstration updates only; not live Indian Railways, NTES, or CRIS feeds."
+    )
+    if isinstance(raw_view, Mapping):
+        freshness = str(
+            raw_view.get("freshness_status") or raw_view.get("freshness_state") or "UNKNOWN"
+        )
+        raw_services = raw_view.get("service_updates") or raw_view.get("services")
+        services = (
+            _sanitize_passenger_service_updates(raw_services)
+            if freshness != FreshnessStatus.STALE.value
+            else []
+        )
+        crowding_summary = str(
+            raw_view.get("crowding_summary")
+            or (
+                "Station concourse crowding information is currently unavailable."
+                if freshness != FreshnessStatus.FRESH.value
+                else "Monitor station platform indicators before boarding."
+            )
+        )
+        raw_acc_state = str(
+            raw_view.get("accessibility_state")
+            or raw_view.get("accessible_route_status")
+            or "UNKNOWN"
+        )
+        # Never promote generic ROUTE_FOUND to STEP_FREE_VERIFIED without FRESH + verified path steps
+        verified_steps = raw_view.get("verified_path_steps")
+        has_verified_steps = isinstance(verified_steps, list) and len(verified_steps) > 0
+        if freshness == FreshnessStatus.STALE.value:
+            accessibility_state = "STALE"
+        elif raw_acc_state == "CONFLICTED":
+            accessibility_state = "CONFLICTED"
+        elif (
+            freshness == FreshnessStatus.FRESH.value
+            and raw_acc_state == "STEP_FREE_VERIFIED"
+            and has_verified_steps
+        ):
+            accessibility_state = "STEP_FREE_VERIFIED"
+        elif raw_acc_state == "UNAVAILABLE":
+            accessibility_state = "UNAVAILABLE"
+        elif raw_acc_state == "NO_KNOWN_STEP_FREE_ROUTE":
+            accessibility_state = "NO_KNOWN_STEP_FREE_ROUTE"
+        else:
+            accessibility_state = "UNKNOWN"
+
+        advisory = {
+            "occurred_at": str(raw_view.get("occurred_at") or raw_view.get("updated_at") or ""),
+            "incident_title": str(
+                raw_view.get("incident_title")
+                or raw_view.get("advisory_title")
+                or "Corridor Condition Update"
+            ),
+            "severity": str(raw_view.get("severity", "UNKNOWN")),
+            "freshness_status": freshness,
+            "stale_warning": raw_view.get("stale_warning"),
+            "service_updates": services,
+            "transfer_status": str(
+                raw_view.get("transfer_status") or raw_view.get("connection_status") or "UNKNOWN"
+            ),
+            "transfer_explanation": str(
+                raw_view.get("transfer_explanation")
+                or "Check station departure indicators for connecting train margins."
+            ),
+            "crowding_summary": crowding_summary,
+            "accessible_route_status": accessibility_state,
+            "accessibility_state": accessibility_state,
+            "accessible_route_explanation": str(
+                raw_view.get("accessible_route_explanation")
+                or raw_view.get("accessibility_notice")
+                or ""
+            ),
+            "verified_path_steps": verified_steps if accessibility_state == "STEP_FREE_VERIFIED" else [],
+            "passenger_information_allowed": bool(
+                raw_view.get(
+                    "passenger_information_allowed",
+                    raw_view.get("guidance_available", False),
+                )
+            ),
+            "passenger_guidance_headline": str(
+                raw_view.get("passenger_guidance_headline")
+                or raw_view.get("status_headline")
+                or "Journey Status Pending"
+            ),
+            "passenger_guidance_detail": str(
+                raw_view.get("passenger_guidance_detail")
+                or raw_view.get("status_detail")
+                or "Waiting for verified corridor assessment."
+            ),
+            "data_disclaimer": safe_disclosure,
+        }
+
+    out: dict[str, Any] = {
+        "run_id": str(meta.get("run_id", "")),
+        "corridor_label": "Winter Fog Rail Corridor",
+        "state": str(meta.get("state", "UNKNOWN")),
+        "state_version": int(meta.get("state_version", 1)),
+        "updated_at": str(meta.get("updated_at") or meta.get("started_at") or ""),
+        "persisted_at": str(meta.get("persisted_at") or meta.get("updated_at") or meta.get("started_at") or ""),
+        "joined": joined_record is not None,
+        "passenger_advisory": advisory,
+        "synthetic_disclosure": safe_disclosure,
+    }
+    if joined_record is not None:
+        out["joined_at"] = str(joined_record.get("joined_at", ""))
+        out["step_free_required"] = bool(joined_record.get("step_free_required", True))
+        out["avoid_crowded_zones"] = bool(joined_record.get("avoid_crowded_zones", True))
+    return out
+
+
+def _handle_operator_start_simulation(
+    event: Mapping[str, Any],
+    headers: Mapping[str, str],
+    runtime: CommandRuntime,
+) -> dict[str, Any]:
+    _require_operator_jwt(event, runtime)
+    body = _parse_json_body(event, headers)
+    max_cycles, interval_seconds, initial_template_id = parse_simulation_run_config(body)
+
+    bundle = runtime.s3_repo.load_dataset_bundle(SIMULATION_DATASET_VERSION)
+    templates = list((bundle.incident_templates or {}).get("templates", []))
+    matched_tpl = next(
+        (tpl for tpl in templates if str(tpl.get("template_id")) == initial_template_id),
+        None,
+    )
+    if matched_tpl is None:
+        raise ContractValidationError(
+            "UNKNOWN_SIMULATION_TEMPLATE",
+            f"Initial template '{initial_template_id}' is not in the approved 20-template catalog.",
+        )
+
+    plan = CycleIncidentPlan.from_template_dict(matched_tpl, director_source="TEMPLATE_SEED")
+    now_utc = normalize_utc_iso8601(runtime.now_fn())
+    run_id = validate_opaque_id(runtime.id_factory("sim"), "run_id")
+    cycle_event_id = validate_opaque_id(runtime.id_factory("cyc"), "cycle_event_id")
+    journey_code = generate_journey_access_code()
+    sim_repo = runtime.get_sim_repo()
+
+    sim_repo.create_simulation_run(
+        run_id=run_id,
+        corridor_id=str(bundle.metadata.get("corridor_id") or "DEMO-CORRIDOR-V2"),
+        started_at=now_utc,
+        max_cycles=max_cycles,
+        interval_seconds=interval_seconds,
+        initial_plan=plan.to_dict(),
+        journey_access_code=journey_code,
+        first_cycle_event_id=cycle_event_id,
+        max_daily_runs=runtime.max_daily_sim_runs,
+        max_daily_cycles=runtime.max_daily_sim_cycles,
+        max_daily_ai_calls=runtime.max_daily_ai_calls,
+        max_monthly_cycles=runtime.max_monthly_sim_cycles,
+        max_monthly_ai_calls=runtime.max_monthly_ai_calls,
+    )
+
+    if runtime.sim_cycle_queue_url:
+        if runtime.sqs_client is None:
+            sim_repo.request_stop_simulation(run_id=run_id, now_utc=now_utc)
+            raise PersistenceError(
+                "SIMULATION_QUEUE_CLIENT_MISSING",
+                "SQS client is not configured to enqueue simulation cycles.",
+            )
+        try:
+            runtime.sqs_client.send_message(
+                QueueUrl=runtime.sim_cycle_queue_url,
+                DelaySeconds=0,
+                MessageBody=json.dumps(
+                    {
+                        "cycle_event_id": cycle_event_id,
+                        "eventId": cycle_event_id,
+                        "run_id": run_id,
+                        "runId": run_id,
+                        "cycle_index": 1,
+                        "cycleNumber": 1,
+                        "stateVersion": 1,
+                        "eventType": "SimulationRunStarted",
+                        "schemaVersion": "3.1.0",
+                        "occurredAt": now_utc,
+                    }
+                ),
+            )
+        except (ClientError, BotoCoreError) as exc:
+            try:
+                sim_repo.request_stop_simulation(run_id=run_id, now_utc=now_utc)
+            except RailfrostError:
+                pass
+            raise EventPublishError(
+                "SIMULATION_QUEUE_FAILED",
+                "Failed to schedule initial autonomous simulation cycle.",
+            ) from exc
+
+    metrics.add_metric(name="SimulationRunStarted", unit=MetricUnit.Count, value=1)
+    logger.info(
+        "Started bounded RAILFROST 3.0 simulation run",
+        extra={
+            "run_id": run_id,
+            "max_cycles": max_cycles,
+            "interval_seconds": interval_seconds,
+            "initial_template_id": initial_template_id,
+        },
+    )
+    payload = {
+        "run_id": run_id,
+        "corridor_id": str(bundle.metadata.get("corridor_id") or "DEMO-CORRIDOR-V2"),
+        "state": "RUNNING",
+        "current_cycle": 0,
+        "max_cycles": max_cycles,
+        "interval_seconds": interval_seconds,
+        "initial_template_id": initial_template_id,
+        "journey_access_code": journey_code,
+        "first_cycle_event_id": cycle_event_id,
+        "queue_dispatched": bool(runtime.sim_cycle_queue_url),
+    }
+    return _json_response(202, {**payload, **_sim_provenance(payload=payload, generated_at=now_utc)})
+
+
+def _handle_operator_stop_simulation(
+    run_id: str,
+    event: Mapping[str, Any],
+    runtime: CommandRuntime,
+) -> dict[str, Any]:
+    role = _require_operator_jwt(event, runtime)
+    clean_run_id = validate_opaque_id(run_id, field_name="runId")
+    now_utc = normalize_utc_iso8601(runtime.now_fn())
+    headers = _lowercase_headers(event.get("headers"))
+    body: dict[str, Any] = {}
+    if event.get("body"):
+        body = _parse_json_body(event, headers)
+    note = str(body.get("note") or "Emergency stop / DLQ acknowledgement by operator.").strip()[:500]
+    dlq_sk = str(body.get("dlq_sk") or "").strip() or None
+
+    sim_repo = runtime.get_sim_repo()
+    updated = sim_repo.request_stop_simulation(run_id=clean_run_id, now_utc=now_utc)
+    dlq_resolved = sim_repo.mark_simulation_dlq_records_resolved(
+        run_id=clean_run_id,
+        recovery_status="ACKNOWLEDGED_ABORTED",
+        note=note,
+        recovered_by_role=role,
+        now_utc=now_utc,
+        dlq_sk=dlq_sk,
+    )
+    metrics.add_metric(name="SimulationRunStopped", unit=MetricUnit.Count, value=1)
+    payload = {
+        "run_id": clean_run_id,
+        "state": updated.get("state", "ABORTED"),
+        "state_version": int(updated.get("state_version", 1)),
+        "stop_requested": bool(updated.get("stop_requested", True)),
+        "current_cycle": int(updated.get("current_cycle", 0)),
+        "max_cycles": int(updated.get("max_cycles", 6)),
+        "dlq_records_acknowledged": dlq_resolved,
+        "updated_at": str(updated.get("updated_at") or now_utc),
+    }
+    return _json_response(200, {**payload, **_sim_provenance(payload=payload, generated_at=now_utc)})
+
+
+def _handle_operator_list_simulations(
+    event: Mapping[str, Any], runtime: CommandRuntime
+) -> dict[str, Any]:
+    _require_operator_jwt(event, runtime)
+    now_utc = normalize_utc_iso8601(runtime.now_fn())
+    sim_repo = runtime.get_sim_repo()
+    runs = [_sanitize_operator_record(r) for r in sim_repo.list_simulation_runs(limit=20)]
+    playbooks = [_sanitize_operator_record(p) for p in sim_repo.list_validated_playbooks(limit=25)]
+    dlq_items = runtime.repo.list_dlq_archived_events(limit=25)
+    dlq_sim_cycles = [
+        {**_sanitize_operator_record(item), "dlq_sk": item.get("SK")}
+        for item in dlq_items
+        if item.get("entity_type") == "SIMULATION_CYCLE_DLQ"
+    ]
+    quota_snap = sim_repo.get_quota_snapshot(now_utc=now_utc)
+    quota_snap["limits"] = {
+        "max_daily_runs": runtime.max_daily_sim_runs,
+        "max_daily_cycles": runtime.max_daily_sim_cycles,
+        "max_daily_ai_calls": runtime.max_daily_ai_calls,
+        "max_monthly_cycles": runtime.max_monthly_sim_cycles,
+        "max_monthly_ai_calls": runtime.max_monthly_ai_calls,
+    }
+
+    dataset_bundle = runtime.s3_repo.load_dataset_bundle(SIMULATION_DATASET_VERSION)
+    templates = list((dataset_bundle.incident_templates or {}).get("templates", []))
+    cohorts = dict(dataset_bundle.passenger_cohorts or {})
+    corridor_info = dataset_bundle.get_corridor_payload(
+        str(dataset_bundle.metadata.get("corridor_id") or "DEMO-CORRIDOR-V2")
+    )
+
+    payload = {
+        "runs": runs,
+        "validated_playbooks": playbooks,
+        "dlq_simulation_cycles": dlq_sim_cycles,
+        "quota_status": quota_snap,
+        "incident_templates": templates,
+        "passenger_cohorts": cohorts,
+        "services": corridor_info.get("services", []),
+        "stations": dataset_bundle.stations.get("stations", []),
+    }
+    return _json_response(200, {**payload, **_sim_provenance(payload=payload, generated_at=now_utc)})
+
+
+def _handle_operator_get_simulation(
+    run_id: str, event: Mapping[str, Any], runtime: CommandRuntime
+) -> dict[str, Any]:
+    _require_operator_jwt(event, runtime)
+    clean_run_id = validate_opaque_id(run_id, field_name="runId")
+    now_utc = normalize_utc_iso8601(runtime.now_fn())
+    raw_bundle = runtime.get_sim_repo().get_simulation_run_bundle(clean_run_id)
+    meta = _sanitize_operator_record(raw_bundle["meta"])
+    cycles = [
+        {
+            "cycle_index": int(cyc["cycle_index"]),
+            "artifacts": _sanitize_operator_record(cyc["artifacts"]),
+        }
+        for cyc in raw_bundle["cycles"]
+    ]
+    payload = {"meta": meta, "cycles": cycles}
+    return _json_response(200, {**payload, **_sim_provenance(payload=payload, generated_at=now_utc)})
+
+
+def _handle_passenger_join_journey(
+    event: Mapping[str, Any],
+    headers: Mapping[str, str],
+    runtime: CommandRuntime,
+) -> dict[str, Any]:
+    passenger_sub = _require_passenger_jwt(event, runtime)
+    body = _parse_json_body(event, headers)
+    raw_code = str(body.get("journey_access_code") or "").strip()
+    if not raw_code:
+        raise ContractValidationError(
+            "MISSING_JOURNEY_ACCESS_CODE",
+            "Journey Access Code is required to attach this passenger account to a published run.",
+        )
+    step_free = bool(body.get("step_free_required", True))
+    avoid_crowded = bool(body.get("avoid_crowded_zones", True))
+    now_utc = normalize_utc_iso8601(runtime.now_fn())
+
+    sim_repo = runtime.get_sim_repo()
+    saved = sim_repo.join_passenger_journey(
+        passenger_sub=passenger_sub,
+        journey_access_code=raw_code,
+        step_free_required=step_free,
+        avoid_crowded_zones=avoid_crowded,
+        now_utc=now_utc,
+    )
+    meta = sim_repo.get_simulation_run_meta(str(saved["run_id"]))
+    journey = _sanitize_passenger_run_summary(meta, joined_record=saved)
+    return _json_response(
+        200,
+        {
+            "journey": journey,
+            "synthetic_disclosure": journey["synthetic_disclosure"],
+        },
+    )
+
+
+def _handle_passenger_list_journeys(
+    event: Mapping[str, Any], runtime: CommandRuntime
+) -> dict[str, Any]:
+    passenger_sub = _require_passenger_jwt(event, runtime)
+    sim_repo = runtime.get_sim_repo()
+    joined_items = sim_repo.list_passenger_journeys(passenger_sub=passenger_sub)
+    journeys: list[dict[str, Any]] = []
+    for item in joined_items:
+        run_id = str(item.get("run_id", ""))
+        if not run_id:
+            continue
+        try:
+            meta = sim_repo.get_simulation_run_meta(run_id)
+        except ResourceNotFoundError:
+            continue
+        journeys.append(_sanitize_passenger_run_summary(meta, joined_record=item))
+
+    return _json_response(
+        200,
+        {
+            "journeys": journeys,
+            "synthetic_disclosure": (
+                "Synthetic corridor demonstration updates only; not live Indian Railways, NTES, or CRIS feeds."
+            ),
+        },
+    )
+
+
+def _handle_passenger_get_journey(
+    run_id: str, event: Mapping[str, Any], runtime: CommandRuntime
+) -> dict[str, Any]:
+    passenger_sub = _require_passenger_jwt(event, runtime)
+    clean_run_id = validate_opaque_id(run_id, field_name="runId")
+    sim_repo = runtime.get_sim_repo()
+    joined_items = sim_repo.list_passenger_journeys(passenger_sub=passenger_sub)
+    matched_join = next(
+        (item for item in joined_items if str(item.get("run_id")) == clean_run_id),
+        None,
+    )
+    if matched_join is None:
+        raise ForbiddenError(
+            "PASSENGER_JOURNEY_NOT_JOINED",
+            "This passenger account has not joined the requested journey run.",
+        )
+    meta = sim_repo.get_simulation_run_meta(clean_run_id)
+    journey = _sanitize_passenger_run_summary(meta, joined_record=matched_join)
+    return _json_response(
+        200,
+        {
+            "journey": journey,
+            "synthetic_disclosure": journey["synthetic_disclosure"],
+        },
+    )
+
+
+def _handle_operator_pause_simulation(
+    run_id: str,
+    event: Mapping[str, Any],
+    runtime: CommandRuntime,
+) -> dict[str, Any]:
+    _require_operator_jwt(event, runtime)
+    clean_run_id = validate_opaque_id(run_id, field_name="runId")
+    now_utc = normalize_utc_iso8601(runtime.now_fn())
+    updated = runtime.get_sim_repo().pause_simulation_run(run_id=clean_run_id, now_utc=now_utc)
+    payload = {
+        "run_id": clean_run_id,
+        "state": updated.get("state", "PAUSED"),
+        "current_cycle": int(updated.get("current_cycle", 0)),
+        "max_cycles": int(updated.get("max_cycles", 6)),
+        "updated_at": str(updated.get("updated_at") or now_utc),
+    }
+    return _json_response(200, {**payload, **_sim_provenance(payload=payload, generated_at=now_utc)})
+
+
+def _handle_operator_resume_simulation(
+    run_id: str,
+    event: Mapping[str, Any],
+    runtime: CommandRuntime,
+) -> dict[str, Any]:
+    role = _require_operator_jwt(event, runtime)
+    clean_run_id = validate_opaque_id(run_id, field_name="runId")
+    now_utc = normalize_utc_iso8601(runtime.now_fn())
+    headers = _lowercase_headers(event.get("headers"))
+    body: dict[str, Any] = {}
+    if event.get("body"):
+        body = _parse_json_body(event, headers)
+
+    action = str(body.get("action") or "RESUME").strip().upper()
+    if not runtime.sim_cycle_queue_url or runtime.sqs_client is None:
+        raise PersistenceError(
+            "SIMULATION_QUEUE_UNCONFIGURED",
+            "Simulation cycle SQS queue is not configured; cannot schedule resumed cycle.",
+        )
+    sim_repo = runtime.get_sim_repo()
+    if action == "RECOVER_DLQ_CYCLE":
+        note = str(body.get("note") or "").strip()
+        if not note:
+            raise ContractValidationError(
+                "MISSING_RECOVERY_NOTE",
+                "Simulation DLQ recovery requires a non-empty audit 'note'.",
+            )
+        if len(note) > 500:
+            raise ContractValidationError(
+                "RECOVERY_NOTE_TOO_LONG",
+                "Recovery 'note' must not exceed 500 characters.",
+            )
+        dlq_sk = str(body.get("dlq_sk") or "").strip()
+        if not dlq_sk:
+            raise ContractValidationError(
+                "MISSING_DLQ_SK",
+                "Simulation DLQ recovery requires explicit 'dlq_sk' record identifier.",
+            )
+        updated = sim_repo.recover_simulation_dlq_run(
+            run_id=clean_run_id,
+            dlq_sk=dlq_sk,
+            note=note,
+            recovered_by_role=role,
+            now_utc=now_utc,
+        )
+    else:
+        updated = sim_repo.resume_simulation_run(run_id=clean_run_id, now_utc=now_utc)
+
+    pending = updated.get("pending_next_dispatch")
+    if not isinstance(pending, Mapping):
+        raise PersistenceError(
+            "MISSING_RESUME_OUTBOX",
+            "Resumed simulation run lacks durable pending dispatch record.",
+        )
+    next_cycle = int(pending.get("cycle_index", int(updated.get("current_cycle", 0)) + 1))
+    next_event_id = str(pending["cycle_event_id"])
+    dispatch_status = str(pending.get("dispatch_status") or "PENDING")
+
+    if dispatch_status == "PENDING":
+        msg_payload = {
+            "cycle_event_id": next_event_id,
+            "eventId": str(pending.get("eventId", next_event_id)),
+            "run_id": clean_run_id,
+            "runId": clean_run_id,
+            "cycle_index": next_cycle,
+            "cycleNumber": next_cycle,
+            "stateVersion": int(updated.get("state_version", 1)),
+            "eventType": str(pending.get("eventType", "SimulationRunResumed")),
+            "schemaVersion": str(pending.get("schemaVersion", "3.1.0")),
+            "occurredAt": str(pending.get("occurredAt", now_utc)),
+        }
+        try:
+            runtime.sqs_client.send_message(
+                QueueUrl=runtime.sim_cycle_queue_url,
+                DelaySeconds=0,
+                MessageBody=json.dumps(msg_payload),
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise EventPublishError(
+                "SIMULATION_QUEUE_FAILED",
+                "Failed to schedule resumed simulation cycle; pending outbox preserved for retry.",
+            ) from exc
+        sim_repo.update_next_cycle_dispatch_status(
+            run_id=clean_run_id,
+            expected_state_version=int(updated.get("state_version", 1)),
+            pending_dispatch=pending,
+            dispatch_status="DISPATCHED",
+            now_utc=now_utc,
+        )
+        dispatch_status = "DISPATCHED"
+
+    if dispatch_status != "DISPATCHED":
+        raise PersistenceError(
+            "SIMULATION_DISPATCH_NOT_CONFIRMED",
+            "Resumed simulation cycle dispatch could not be durably confirmed.",
+        )
+
+    payload = {
+        "run_id": clean_run_id,
+        "state": updated.get("state", "RUNNING"),
+        "state_version": int(updated.get("state_version", 1)),
+        "current_cycle": int(updated.get("current_cycle", 0)),
+        "max_cycles": int(updated.get("max_cycles", 6)),
+        "next_cycle_index": next_cycle,
+        "next_cycle_event_id": next_event_id,
+        "dispatch_status": dispatch_status,
+        "updated_at": str(updated.get("updated_at") or now_utc),
+        "persisted_at": str(updated.get("persisted_at") or updated.get("updated_at") or now_utc),
+    }
+    return _json_response(200, {**payload, **_sim_provenance(payload=payload, generated_at=now_utc)})
+
+
 def _route_request(
     event: Mapping[str, Any], runtime: CommandRuntime
 ) -> dict[str, Any]:
@@ -1260,13 +2161,104 @@ def _route_request(
             405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for operator acknowledge."
         )
 
+    if path in {"/v1/operator/simulations", "/v1/simulations"}:
+        if method == "POST":
+            return _handle_operator_start_simulation(event, headers, runtime)
+        if method == "GET" and path == "/v1/operator/simulations":
+            return _handle_operator_list_simulations(event, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for simulations route."
+        )
+
+    match_stop = _RE_OPERATOR_SIM_STOP.match(path)
+    if match_stop:
+        if method == "POST":
+            return _handle_operator_stop_simulation(match_stop.group("run_id"), event, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for simulation stop."
+        )
+
+    match_pause = _RE_OPERATOR_SIM_PAUSE.match(path)
+    if match_pause:
+        if method == "POST":
+            return _handle_operator_pause_simulation(match_pause.group("run_id"), event, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for simulation pause."
+        )
+
+    match_resume = _RE_OPERATOR_SIM_RESUME.match(path)
+    if match_resume:
+        if method == "POST":
+            return _handle_operator_resume_simulation(match_resume.group("run_id"), event, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for simulation resume."
+        )
+
+    match_sim_run = _RE_OPERATOR_SIM_RUN.match(path)
+    if match_sim_run:
+        if method == "GET":
+            return _handle_operator_get_simulation(match_sim_run.group("run_id"), event, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for simulation detail."
+        )
+
+    if path == "/v1/network/state":
+        if method == "GET":
+            return _handle_public_network_state(event, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for network state."
+        )
+
+    if path == "/v1/operator/network/advance":
+        if method == "POST":
+            return _handle_operator_advance_network(event, headers, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for network advance."
+        )
+
+    if path == "/v1/passenger/services":
+        if method == "GET":
+            return _handle_passenger_search_services(event, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for passenger services."
+        )
+
+    if path == "/v1/passenger/journeys/select":
+        if method == "POST":
+            return _handle_passenger_select_journey(event, headers, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for passenger select."
+        )
+
+    if path == "/v1/passenger/journeys/join":
+        if method == "POST":
+            return _handle_passenger_join_journey(event, headers, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for passenger join."
+        )
+
+    if path == "/v1/passenger/journeys":
+        if method == "GET":
+            return _handle_passenger_list_journeys(event, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for passenger journeys."
+        )
+
+    match_pax_run = _RE_PASSENGER_JOURNEY.match(path)
+    if match_pax_run:
+        if method == "GET":
+            return _handle_passenger_get_journey(match_pax_run.group("run_id"), event, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for passenger journey."
+        )
+
     return _error_response(
         404, error_code="ROUTE_NOT_FOUND", message="Requested API route does not exist."
     )
 
 
 _DEFAULT_RUNTIME: CommandRuntime | None = None
-_DEFAULT_RUNTIME_SIGNATURE: tuple[str, str, str, str] | None = None
+_DEFAULT_RUNTIME_SIGNATURE: tuple[str, str, str, str, str] | None = None
 
 
 def _get_default_runtime() -> CommandRuntime:
@@ -1276,6 +2268,7 @@ def _get_default_runtime() -> CommandRuntime:
         os.environ.get("RAILFROST_TABLE_NAME", "").strip(),
         os.environ.get("RAILFROST_FIXTURES_BUCKET", "").strip(),
         os.environ.get("RAILFROST_EVENT_BUS_NAME", "").strip(),
+        os.environ.get("RAILFROST_SIM_CYCLE_QUEUE_URL", "").strip(),
     )
     if _DEFAULT_RUNTIME is None or _DEFAULT_RUNTIME_SIGNATURE != sig:
         _DEFAULT_RUNTIME = CommandRuntime.from_env()
@@ -1323,6 +2316,146 @@ def lambda_handler(
         )
     finally:
         metrics.flush_metrics(raise_on_empty_metrics=False)
+
+
+_NETWORK_STATE_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def _get_or_init_network_state(now_utc: str) -> dict[str, Any]:
+    service_date = now_utc[:10]
+    if service_date not in _NETWORK_STATE_CACHE:
+        from railfrost.network.timetable_engine import initialize_service_day
+
+        _NETWORK_STATE_CACHE[service_date] = initialize_service_day(
+            service_date=service_date, clock_time_utc=now_utc
+        )
+    return _NETWORK_STATE_CACHE[service_date]
+
+
+def _serialize_network_state(net: dict[str, Any], *, include_operator_details: bool) -> dict[str, Any]:
+    from dataclasses import asdict
+
+    runs = [r.to_dict() for r in net["runs"].values()]
+    consignments = [
+        {
+            "consignment_id": c.consignment_id,
+            "commodity": c.commodity,
+            "origin_terminal_id": c.origin_terminal_id,
+            "destination_terminal_id": c.destination_terminal_id,
+            "wagon_type": c.wagon_type,
+            "wagon_count": c.wagon_count,
+            "rake_id": c.rake_id,
+            "assigned_run_id": c.assigned_run_id,
+            "loading_status": c.loading_status,
+            "delivery_status": c.delivery_status,
+        }
+        for c in net["consignments"].values()
+    ]
+    payload: dict[str, Any] = {
+        "data_mode": "DEMO_DATA",
+        "synthetic_disclosure": "Synthetic Indian-style railway network model (DEMO_DATA). Not live Indian Railways/NTES/COA/FOIS/RTIS data.",
+        "clock": net["clock"].to_dict(),
+        "stations": [asdict(s) for s in net["stations"].values()],
+        "segments": [asdict(seg) for seg in net["segments"].values()],
+        "blocks": [asdict(b) for b in net["blocks"].values()],
+        "level_crossings": [asdict(lc) for lc in net["level_crossings"].values()],
+        "runs": runs,
+        "consignments": consignments,
+        "crossings_log": [asdict(x) for x in net["crossings_log"]],
+    }
+    if include_operator_details:
+        payload["conflicts_log"] = [asdict(c) for c in net["conflicts_log"]]
+        payload["terminals"] = [asdict(t) for t in net["terminals"].values()]
+        payload["yards"] = [asdict(y) for y in net["yards"].values()]
+    return payload
+
+
+def _handle_public_network_state(event: Mapping[str, Any], runtime: CommandRuntime) -> dict[str, Any]:
+    now_utc = normalize_utc_iso8601(runtime.now_fn())
+    net = _get_or_init_network_state(now_utc)
+    return _json_response(200, _serialize_network_state(net, include_operator_details=False))
+
+
+def _handle_operator_advance_network(
+    event: Mapping[str, Any], headers: Mapping[str, str], runtime: CommandRuntime
+) -> dict[str, Any]:
+    from datetime import datetime, timedelta, timezone
+    from railfrost.network.timetable_engine import advance_operating_clock
+
+    _require_operator_jwt(event, runtime)
+    now_utc = normalize_utc_iso8601(runtime.now_fn())
+    body = _parse_json_body(event, headers) if event.get("body") else {}
+    minutes = int(body.get("minutes", 15))
+    if minutes < 1 or minutes > 240:
+        raise ContractValidationError("INVALID_ADVANCE_MINUTES", "minutes must be between 1 and 240.")
+    net = _get_or_init_network_state(now_utc)
+    curr_dt = datetime.fromisoformat(net["clock"].sim_time_utc.replace("Z", "+00:00")).astimezone(timezone.utc)
+    target_utc = (curr_dt + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    events_emitted = advance_operating_clock(net, target_utc)
+    payload = _serialize_network_state(net, include_operator_details=True)
+    payload["events_emitted"] = events_emitted
+    return _json_response(200, payload)
+
+
+def _handle_passenger_search_services(event: Mapping[str, Any], runtime: CommandRuntime) -> dict[str, Any]:
+    from dataclasses import asdict
+    from railfrost.network.models import TrainClass
+
+    _require_passenger_jwt(event, runtime)
+    now_utc = normalize_utc_iso8601(runtime.now_fn())
+    net = _get_or_init_network_state(now_utc)
+    pax_classes = {TrainClass.PASSENGER_EXPRESS.value, TrainClass.PASSENGER_MEMU.value}
+    services = [
+        {
+            "service_id": svc.service_id,
+            "train_number": svc.train_number,
+            "service_name": svc.service_name,
+            "train_class": svc.train_class.value,
+            "origin_station_id": svc.origin_station_id,
+            "destination_station_id": svc.destination_station_id,
+            "stops": [asdict(st) for st in svc.stops],
+            "train_run_id": f"RUN-{net['clock'].service_date}-{svc.service_id}",
+            "data_mode": "DEMO_DATA",
+        }
+        for svc in net["services"].values()
+        if svc.train_class.value in pax_classes
+    ]
+    return _json_response(200, {"services": services, "data_mode": "DEMO_DATA"})
+
+
+def _handle_passenger_select_journey(
+    event: Mapping[str, Any], headers: Mapping[str, str], runtime: CommandRuntime
+) -> dict[str, Any]:
+    from railfrost.network.timetable_engine import recalculate_passenger_journeys
+
+    pax_sub = _require_passenger_jwt(event, runtime)
+    body = _parse_json_body(event, headers)
+    train_run_id = str(body.get("train_run_id") or "").strip()
+    origin_station_id = str(body.get("origin_station_id") or "").strip()
+    destination_station_id = str(body.get("destination_station_id") or "").strip()
+    if not train_run_id or not origin_station_id or not destination_station_id:
+        raise ContractValidationError(
+            "MISSING_JOURNEY_FIELDS",
+            "train_run_id, origin_station_id, and destination_station_id are required.",
+        )
+    now_utc = normalize_utc_iso8601(runtime.now_fn())
+    net = _get_or_init_network_state(now_utc)
+    if train_run_id not in net["runs"]:
+        raise ResourceNotFoundError("TRAIN_RUN_NOT_FOUND", f"Train run '{train_run_id}' not found.")
+    journey = {
+        "journey_id": f"JRN-{pax_sub[:8]}-{train_run_id}",
+        "passenger_sub": pax_sub,
+        "train_run_id": train_run_id,
+        "origin_station_id": origin_station_id,
+        "destination_station_id": destination_station_id,
+        "travel_date": str(body.get("travel_date") or net["clock"].service_date),
+        "accessibility_status": "UNKNOWN",
+        "ticket_status": "DEMO_UNCONFIRMED",
+        "data_mode": "DEMO_DATA",
+        "selected_at_utc": now_utc,
+    }
+    recalculated = recalculate_passenger_journeys([journey], net["runs"], freshness="FRESH")[0]
+    return _json_response(200, {"journey": recalculated, "data_mode": "DEMO_DATA"})
 
 
 handler = lambda_handler

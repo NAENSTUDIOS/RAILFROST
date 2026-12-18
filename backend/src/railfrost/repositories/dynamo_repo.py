@@ -125,6 +125,7 @@ class DynamoDBScenarioRepository:
         key = api_idempotency_key(client_key)
         item = {
             **key,
+            "entity_type": "API_IDEMPOTENCY",
             "scenario_id": scenario_id,
             "event_id": event_id,
             "input_hash": input_hash,
@@ -214,6 +215,20 @@ class DynamoDBScenarioRepository:
                 }
             ],
             "operator_acknowledgements": [],
+            "record_manifest": {
+                "partition_pk": f"SCENARIO#{context.scenario_id}",
+                "expected_partition_items": 1,
+                "partition_sort_keys": ["META"],
+                "external_index_items": [
+                    {
+                        "PK": SCENARIO_INDEX_PK,
+                        "SK": f"{context.occurred_at}#{context.scenario_id}",
+                        "entity_type": "SCENARIO_INDEX",
+                    }
+                ],
+                "powertools_idempotency_partition": "EVENT#IDEMPOTENCY",
+                "reconciliation_note": "On COMPLETE, SCENARIO#<id> partition holds 7 items; full table includes +1 INDEX#SCENARIOS, +1 EVENT#IDEMPOTENCY (Powertools), and optional +1 IDEMPOTENCY#API#*.",
+            },
             "created_at": clean_now,
             "updated_at": clean_now,
             "expires_at": ttl_epoch,
@@ -527,6 +542,8 @@ class DynamoDBScenarioRepository:
                     **engine_result_key(scenario_id, engine_name),
                     "entity_type": "ENGINE_RESULT",
                     "scenario_id": scenario_id,
+                    "event_id": event_id,
+                    "occurred_at": occurred_at,
                     "expires_at": ttl_epoch,
                     **engine_res.to_dict(),
                 }
@@ -598,6 +615,8 @@ class DynamoDBScenarioRepository:
                     "freshness_status = :freshness, "
                     "alert_gate_decision = :ag_decision, "
                     "execution_duration_ms = :dur, "
+                    "record_manifest.expected_partition_items = :exp_count, "
+                    "record_manifest.partition_sort_keys = :exp_sks, "
                     "pipeline_telemetry = list_append(if_not_exists(pipeline_telemetry, :empty), :stages)"
                 ),
                 ExpressionAttributeNames={"#state": "state", "#updated_at": "updated_at"},
@@ -612,6 +631,16 @@ class DynamoDBScenarioRepository:
                             ":freshness": bundle.provenance.freshness_status.value,
                             ":ag_decision": bundle.alert_gate.result.get("decision"),
                             ":dur": duration_ms,
+                            ":exp_count": 7,
+                            ":exp_sks": [
+                                "META",
+                                "ENGINE#FOGCAST",
+                                "ENGINE#FOGBRIDGE",
+                                "ENGINE#PLATFORMFLOW",
+                                "ENGINE#JOURNEYGUARD",
+                                "ENGINE#ALERT_GATE",
+                                "RESULT#SUMMARY",
+                            ],
                             ":empty": [],
                             ":stages": completion_stages,
                         }
@@ -741,11 +770,20 @@ class DynamoDBScenarioRepository:
         receive_count: int,
         reason_code: str,
         now_utc: str,
+        dlq_origin: str = "SQS_WORKER_REDRIVE",
+        eventbridge_failure: Mapping[str, str] | None = None,
+        expected_input_hash: str | None = None,
     ) -> None:
-        """Archive dead-letter exhaustion for operator visibility and finalize terminal FAILED state."""
+        """Archive dead-letter exhaustion for operator visibility and finalize correlated FAILED state."""
         clean_now = normalize_utc_iso8601(now_utc)
         ttl_epoch = compute_ttl_epoch(clean_now, DYNAMODB_TTL_DAYS)
-        record_suffix = scenario_id if scenario_id else f"RAW#{message_id}"
+        can_correlate = bool(scenario_id and event_id and expected_input_hash)
+        record_suffix = scenario_id if can_correlate else f"RAW#{message_id}"
+        eb_meta = (
+            {str(k): str(v) for k, v in eventbridge_failure.items() if str(v).strip()}
+            if eventbridge_failure
+            else None
+        )
         dlq_item = {
             **dlq_index_key(clean_now, record_suffix),
             "entity_type": "DLQ_ARCHIVE",
@@ -754,9 +792,13 @@ class DynamoDBScenarioRepository:
             "message_id": message_id,
             "receive_count": receive_count,
             "reason_code": reason_code,
+            "dlq_origin": dlq_origin,
+            "correlated": can_correlate,
             "archived_at": clean_now,
             "expires_at": ttl_epoch,
         }
+        if eb_meta:
+            dlq_item["eventbridge_failure"] = eb_meta
         try:
             self.client.put_item(
                 TableName=self.table_name,
@@ -768,19 +810,25 @@ class DynamoDBScenarioRepository:
                 "Failed to persist DLQ exhaustion archive entry.",
             ) from exc
 
-        if not scenario_id:
+        if not can_correlate:
             return
 
+        assert scenario_id is not None and expected_input_hash is not None
+        archived_stage: dict[str, Any] = {
+            "stage": PipelineStage.SQS_DLQ_ARCHIVED.value,
+            "timestamp": clean_now,
+            "status": "FAILED",
+            "event_id": event_id,
+            "message_id": message_id,
+            "receive_count": receive_count,
+            "dlq_origin": dlq_origin,
+            "failure_reason_code": reason_code,
+        }
+        if eb_meta:
+            archived_stage["eventbridge_failure"] = eb_meta
+
         dlq_stages = [
-            {
-                "stage": PipelineStage.SQS_DLQ_ARCHIVED.value,
-                "timestamp": clean_now,
-                "status": "FAILED",
-                "event_id": event_id,
-                "message_id": message_id,
-                "receive_count": receive_count,
-                "failure_reason_code": reason_code,
-            },
+            archived_stage,
             {
                 "stage": PipelineStage.SCENARIO_FAILED.value,
                 "timestamp": clean_now,
@@ -793,11 +841,14 @@ class DynamoDBScenarioRepository:
             self.client.update_item(
                 TableName=self.table_name,
                 Key=self._serialize_key(scenario_meta_key(scenario_id)),
-                ConditionExpression="attribute_exists(PK) AND #state <> :complete",
+                ConditionExpression=(
+                    "attribute_exists(PK) AND #state <> :complete "
+                    "AND event_id = :eid AND input_hash = :ihash"
+                ),
                 UpdateExpression=(
                     "SET #state = :failed, #updated_at = :now, failure_reason_code = :reason, "
                     "dlq_archived = :dlq_true, dlq_archived_at = :now, dlq_message_id = :msg_id, "
-                    "retry_count = :rcv, "
+                    "dlq_origin = :dlq_origin, retry_count = :rcv, "
                     "pipeline_telemetry = list_append(if_not_exists(pipeline_telemetry, :empty), :stages)"
                 ),
                 ExpressionAttributeNames={"#state": "state", "#updated_at": "updated_at"},
@@ -811,7 +862,10 @@ class DynamoDBScenarioRepository:
                             ":reason": reason_code,
                             ":dlq_true": True,
                             ":msg_id": message_id,
+                            ":dlq_origin": dlq_origin,
                             ":rcv": receive_count,
+                            ":eid": event_id,
+                            ":ihash": expected_input_hash,
                             ":empty": [],
                             ":stages": dlq_stages,
                         }
@@ -854,6 +908,177 @@ class DynamoDBScenarioRepository:
                 "DYNAMODB_TRANSPORT_ERROR",
                 "DynamoDB transport error updating DLQ exhaustion state.",
             ) from exc
+
+    def record_simulation_cycle_dlq_failure(
+        self,
+        *,
+        run_id: str,
+        cycle_event_id: str,
+        cycle_index: int,
+        message_id: str,
+        receive_count: int,
+        reason_code: str,
+        now_utc: str,
+        state_version: int | None = None,
+        occurred_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Archive a dead-lettered simulation-cycle SQS message and transition matching RUNNING runs to RECOVERY_REQUIRED."""
+        from railfrost.domain.constants import SimulationRunState
+        from railfrost.repositories.dynamo_keys import sim_index_key, sim_run_meta_key
+
+        clean_now = normalize_utc_iso8601(now_utc)
+        ttl_epoch = compute_ttl_epoch(clean_now, DYNAMODB_TTL_DAYS)
+        record_suffix = f"SIM#{run_id}#C{cycle_index:02d}#{message_id}"
+        dlq_key = dlq_index_key(clean_now, record_suffix)
+        item: dict[str, Any] = {
+            **dlq_key,
+            "entity_type": "SIMULATION_CYCLE_DLQ",
+            "dlq_classification": "SIMULATION_CYCLE_DLQ",
+            "dlq_origin": "SIMULATION_CYCLE_SQS_REDRIVE",
+            "run_id": run_id,
+            "cycle_event_id": cycle_event_id,
+            "cycle_index": cycle_index,
+            "message_id": message_id,
+            "receive_count": receive_count,
+            "reason_code": reason_code,
+            "archived_at": clean_now,
+            "auto_restarted": False,
+            "expires_at": ttl_epoch,
+        }
+        if state_version is not None:
+            item["state_version"] = state_version
+        if occurred_at:
+            item["occurred_at"] = normalize_utc_iso8601(occurred_at)
+
+        # Inspect authoritative SIM_RUN_META to verify run_id, cycle_index, cycle_event_id, and state_version match
+        run_meta: dict[str, Any] | None = None
+        try:
+            meta_resp = self.client.get_item(
+                TableName=self.table_name,
+                Key=self._serialize_key(sim_run_meta_key(run_id)),
+                ConsistentRead=True,
+            )
+            if meta_resp.get("Item") is not None:
+                run_meta = self._deserialize_item({k: v for k, v in meta_resp["Item"].items()})
+        except (ClientError, BotoCoreError):
+            run_meta = None
+
+        matches_authoritative = False
+        if run_meta is not None and run_meta.get("state") == SimulationRunState.RUNNING.value and not bool(run_meta.get("stop_requested")):
+            auth_cycle = int(run_meta.get("current_cycle", 0))
+            auth_sv = int(run_meta.get("state_version", 1))
+            pending = run_meta.get("pending_next_dispatch")
+            pending_eid = pending.get("cycle_event_id") if isinstance(pending, Mapping) else run_meta.get("first_cycle_event_id")
+            pending_cyc = int(pending.get("cycle_index", auth_cycle + 1)) if isinstance(pending, Mapping) else auth_cycle + 1
+            pending_sv = int(pending.get("stateVersion", auth_sv)) if isinstance(pending, Mapping) else auth_sv
+            event_matches = (
+                cycle_index == auth_cycle + 1
+                and cycle_index == pending_cyc
+                and (pending_eid is None or str(pending_eid) == cycle_event_id)
+                and (state_version is None or state_version in {auth_sv, pending_sv})
+            )
+            matches_authoritative = event_matches
+
+        if matches_authoritative and run_meta is not None:
+            auth_cycle = int(run_meta.get("current_cycle", 0))
+            auth_sv = int(run_meta.get("state_version", 1))
+            item["correlated"] = True
+            item["recovery_status"] = "PENDING_OPERATOR_ACTION"
+            item["manual_recovery_required"] = True
+            try:
+                self.client.transact_write_items(
+                    TransactItems=[
+                        {
+                            "Put": {
+                                "TableName": self.table_name,
+                                "Item": self._serialize_item(item),
+                            }
+                        },
+                        {
+                            "Update": {
+                                "TableName": self.table_name,
+                                "Key": self._serialize_key(sim_run_meta_key(run_id)),
+                                "ConditionExpression": (
+                                    "attribute_exists(PK) AND #state = :running "
+                                    "AND (attribute_not_exists(state_version) OR state_version = :expected_sv) "
+                                    "AND (attribute_not_exists(current_cycle) OR current_cycle = :expected_prev)"
+                                ),
+                                "UpdateExpression": (
+                                    "SET #state = :rec_req, updated_at = :now, persisted_at = :now, "
+                                    "state_version = if_not_exists(state_version, :zero) + :one, "
+                                    "recovery_required_dlq_sk = :dlq_sk, failed_cycle_event_id = :failed_eid, "
+                                    "failed_cycle_index = :failed_cyc, pending_next_dispatch = :null_disp"
+                                ),
+                                "ExpressionAttributeNames": {"#state": "state"},
+                                "ExpressionAttributeValues": {
+                                    k: self._serializer.serialize(v)
+                                    for k, v in _to_dynamo_python(
+                                        {
+                                            ":running": SimulationRunState.RUNNING.value,
+                                            ":rec_req": SimulationRunState.RECOVERY_REQUIRED.value,
+                                            ":expected_sv": auth_sv,
+                                            ":expected_prev": auth_cycle,
+                                            ":zero": 0,
+                                            ":one": 1,
+                                            ":now": clean_now,
+                                            ":dlq_sk": dlq_key["SK"],
+                                            ":failed_eid": cycle_event_id,
+                                            ":failed_cyc": cycle_index,
+                                            ":null_disp": None,
+                                        }
+                                    ).items()
+                                },
+                            }
+                        },
+                        {
+                            "Update": {
+                                "TableName": self.table_name,
+                                "Key": self._serialize_key(sim_index_key(str(run_meta["started_at"]), run_id)),
+                                "UpdateExpression": (
+                                    "SET #state = :rec_req, updated_at = :now, persisted_at = :now, "
+                                    "state_version = if_not_exists(state_version, :zero) + :one"
+                                ),
+                                "ExpressionAttributeNames": {"#state": "state"},
+                                "ExpressionAttributeValues": {
+                                    ":rec_req": {"S": SimulationRunState.RECOVERY_REQUIRED.value},
+                                    ":now": {"S": clean_now},
+                                    ":zero": {"N": "0"},
+                                    ":one": {"N": "1"},
+                                },
+                            }
+                        },
+                    ]
+                )
+                return item
+            except ClientError as exc:
+                code = exc.response.get("Error", {}).get("Code", "")
+                if code not in {"ConditionalCheckFailedException", "TransactionCanceledException"}:
+                    raise PersistenceError(
+                        "DYNAMODB_SIM_DLQ_ARCHIVE_FAILED",
+                        "Failed to persist atomic SIMULATION_CYCLE_DLQ and RECOVERY_REQUIRED transition.",
+                    ) from exc
+            except BotoCoreError as exc:
+                raise PersistenceError(
+                    "DYNAMODB_SIM_DLQ_ARCHIVE_FAILED",
+                    "Failed to persist SIMULATION_CYCLE_DLQ diagnostic record.",
+                ) from exc
+
+        # Stale or mismatched simulation DLQ message: archive distinctly without mutating run state
+        item["correlated"] = False
+        item["stale_or_mismatched"] = True
+        item["recovery_status"] = "STALE_OR_MISMATCHED_IGNORED"
+        item["manual_recovery_required"] = False
+        try:
+            self.client.put_item(
+                TableName=self.table_name,
+                Item=self._serialize_item(item),
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise PersistenceError(
+                "DYNAMODB_SIM_DLQ_ARCHIVE_FAILED",
+                "Failed to persist SIMULATION_CYCLE_DLQ diagnostic record.",
+            ) from exc
+        return item
 
     def list_dlq_archived_events(self, *, limit: int = 25) -> list[dict[str, Any]]:
         """Query archived DLQ exhaustion records chronologically (zero Scan)."""

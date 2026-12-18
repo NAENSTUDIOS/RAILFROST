@@ -11,7 +11,22 @@ describe("RailfrostApiClient", () => {
     });
   });
 
-  it("submits POST /v1/scenarios with Idempotency-Key and validates inputs", async () => {
+  it("rejects unauthenticated createScenario without calling fetch", async () => {
+    const mockFetch = vi.fn<typeof fetch>();
+    const client = new RailfrostApiClient({
+      baseUrl: "https://api.example.execute-api.ap-south-1.amazonaws.com/",
+      fetchImpl: mockFetch,
+    });
+    const preset = SCENARIO_LAB_PRESETS[0]!;
+
+    await expect(client.createScenario(preset.payload)).rejects.toMatchObject({
+      statusCode: 401,
+      errorCode: "AUTHENTICATION_REQUIRED",
+    });
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("submits authenticated POST /v1/scenarios with Bearer JWT and Idempotency-Key while keeping GET routes public", async () => {
     const calls: Array<{ url: string; headers: Record<string, string>; body?: string }> = [];
     const mockFetch: typeof fetch = async (input, init) => {
       calls.push({
@@ -19,22 +34,28 @@ describe("RailfrostApiClient", () => {
         headers: (init?.headers ?? {}) as Record<string, string>,
         body: init?.body as string | undefined,
       });
-      return new Response(
-        JSON.stringify({
-          scenario_id: "scn_api_001",
-          state: "ACCEPTED",
-          event_id: "evt_api_001",
-          pipeline_telemetry: [],
-          data_mode: "SIMULATED",
-          dataset_version: "demo-corridor-v1",
-          engine_bundle_version: "2.0.0",
-          generated_at: "2026-12-17T03:05:00Z",
-          input_hash: "a".repeat(64),
-          freshness_status: "FRESH",
-          limitations: ["Demo"],
-        }),
-        { status: 202, headers: { "Content-Type": "application/json" } }
-      );
+      if (String(input).endsWith("/v1/scenarios")) {
+        return new Response(
+          JSON.stringify({
+            scenario_id: "scn_api_001",
+            state: "ACCEPTED",
+            event_id: "evt_api_001",
+            pipeline_telemetry: [],
+            data_mode: "SIMULATED",
+            dataset_version: "demo-corridor-v1",
+            engine_bundle_version: "2.0.0",
+            generated_at: "2026-12-17T03:05:00Z",
+            input_hash: "a".repeat(64),
+            freshness_status: "FRESH",
+            limitations: ["Demo"],
+          }),
+          { status: 202, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({ scenario_id: "scn_api_001", state: "COMPLETE" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
     };
 
     const client = new RailfrostApiClient({
@@ -43,6 +64,7 @@ describe("RailfrostApiClient", () => {
     });
     const preset = SCENARIO_LAB_PRESETS[0]!;
     const res = await client.createScenario(preset.payload, {
+      idToken: "cognito-id-token-123",
       idempotencyKey: "req_key_123",
     });
 
@@ -51,13 +73,24 @@ describe("RailfrostApiClient", () => {
     expect(calls[0]!.url).toBe(
       "https://api.example.execute-api.ap-south-1.amazonaws.com/v1/scenarios"
     );
+    expect(calls[0]!.headers.Authorization).toBe("Bearer cognito-id-token-123");
     expect(calls[0]!.headers["Idempotency-Key"]).toBe("req_key_123");
 
+    await client.getScenario("scn_api_001");
+    await client.getCorridor("DEMO-FOG-CORRIDOR-1");
+    await client.getStationZones("DEMO-STN-03");
+    expect(calls[1]!.headers.Authorization).toBeUndefined();
+    expect(calls[2]!.headers.Authorization).toBeUndefined();
+    expect(calls[3]!.headers.Authorization).toBeUndefined();
+
     await expect(
-      client.createScenario({
-        ...preset.payload,
-        disruption: { ...preset.payload.disruption, seed_delay_minutes: -5 },
-      })
+      client.createScenario(
+        {
+          ...preset.payload,
+          disruption: { ...preset.payload.disruption, seed_delay_minutes: -5 },
+        },
+        { idToken: "cognito-id-token-123" }
+      )
     ).rejects.toMatchObject({ errorCode: "CLIENT_VALIDATION_ERROR" });
   });
 

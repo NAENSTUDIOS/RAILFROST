@@ -56,6 +56,7 @@ export function toneForStatus(value: string | null | undefined): BadgeTone {
     clean === "AT_RISK" ||
     clean === "CRITICAL" ||
     clean === "FAILED" ||
+    clean === "RECOVERY_REQUIRED" ||
     clean === "AWAITING_OPERATOR_ACTION" ||
     clean === "SUPPRESS" ||
     clean === "STALE" ||

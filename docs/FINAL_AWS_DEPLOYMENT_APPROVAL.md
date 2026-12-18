@@ -1,64 +1,54 @@
-# RAILFROST v2.0 — Final AWS Deployment Approval Sheet
+# RAILFROST v3.0 — Final AWS Deployment Approval Sheet
 
 > [!CAUTION]
-> **Authorization Status:** `PENDING FOUNDER APPROVAL` (`DeploymentAuthorized: false`). No AWS resource, IAM role, S3 object, Cognito user, or Amplify app has been provisioned.
+> **Authorization Status:** **V2 `railfrost-demo` Live Preserved | V3 Upgrade `PENDING FOUNDER APPROVAL`** (`DeploymentAuthorized: false`). Note that `DeploymentAuthorized` inside JSON parameter files is **governance documentation only — not an enforced SAM template parameter**. No v3 CloudFormation update, Cognito pool addition, SageMaker endpoint creation, or Git commit/push has been executed.
 
 ---
 
-## 1. Local Development Cost vs. AWS Runtime Cost Separation
+## 1. Existing Live Baseline Preservation & Resource Diff (`railfrost-demo` in `ap-south-1`)
 
-| Cost Category | Scope | Financial Impact |
+Read-only baseline inspection (`aws-baseline/stack.json` & `resources.json`) confirms **`34` live `CREATE_COMPLETE`/`UPDATE_COMPLETE` resources**:
+- **Preserved In-Place (Zero Replacement Risk):** `RailfrostTable` (`railfrost-demo-state` + live `scn_432dc7cd7c664b26` data), `RailfrostFixturesBucket` (`railfrost-demo-railfrostfixturesbucket-mrfjsyzt6xuz`), `ScenarioBus`, `ScenarioProcessingDLQ`, `ScenarioRequestedRule`, `RailfrostHttpApi` (`zz4srbb37j`), **`OperatorUserPool` (`ap-south-1_7UjRG9BL3` + existing operator identity/group)**, `OperatorUserPoolClient` (`4s2miumif68tqmfjtvnff9m2mp`), existing LogGroups/Alarms/Dashboard, and Amplify domain `https://railfrost.amplify.app`.
+- **Cognito Identity Decision:** Reuse existing `OperatorUserPool` (`ap-south-1_7UjRG9BL3`) **in-place** by attaching `CUSTOM_AUTH` `LambdaConfig` (`DefineAuthChallenge`, `CreateAuthChallenge`, `VerifyAuthChallengeResponse`) + `OperatorCommandClient` (does **NOT** replace `OperatorUserPool` or delete the existing V2 operator user), alongside adding an isolated `PassengerUserPool` (`AllowAdminCreateUserOnly: false`) + `PassengerJwtAuthorizer`.
+- **Modified Live Resources:** `CommandFunction`, `WorkerFunction` (`RAILFROST_SQS_MAX_RECEIVE_COUNT=5`), `ScenarioProcessingQueue` (`maxReceiveCount=5`), `ScenarioProcessingQueuePolicy`/`DlqPolicy` (`+aws:SourceAccount`), `RailfrostHttpApi` (`+PassengerJwtAuthorizer`), `OperatorUserPool` (`+LambdaConfig`), and `OperationsDashboard` (`+v3 simulation & quota widgets`).
+- **New v3 Resources (`EnableSageMakerEndpoint=false` default):** `SimulationCycleQueue` (`VisibilityTimeout=540s` = `6×90s`, `maxReceiveCount=5`), `SimulationControllerFunction` + Role + LogGroup, `PassengerUserPool` + Group + Client + `PassengerPostConfirmationFunction`/`Role`/`GroupPolicy`/`Permission`, `OperatorCommandClient`, `OperatorDefine/Create/VerifyAuthFunction` + 2 Roles + 3 LogGroups + 3 Permissions, and *(only when toggled `true` after S3 upload)* `DelayForecastModel`/`EndpointConfig`/`Endpoint` + Role/LogGroup.
+
+---
+
+## 2. Exact Corrected AWS Security, Timeout & FinOps Summary (`ap-south-1`)
+
+| Layer | Verified Setting in `infrastructure/template.yaml` & Backend | Status |
 | :--- | :--- | :--- |
-| **Local Engineering & Validation (Phase 1–5)** | Python `3.12.10` `.venv`, `aws-lambda-powertools`, `boto3`, React/Vite/Vitest `@rollup/wasm-node`, local `sam validate` / `sam build`, Botocore `Stubber` tests | **$0.00 AWS cloud charge** (local workstation only) |
-| **SAM Packaging Upload (`sam deploy --no-execute-changeset`)** | Uploads zipped Python Lambda build artifacts into AWS SAM CLI deployment S3 bucket | Minimal S3 storage (`~$0.01/mo`) — **triggers first AWS bucket write** |
-| **CloudFormation Execution (`sam deploy` / Execute Change Set)** | Creates DynamoDB, S3, EventBridge, SQS/DLQ, Cognito, HTTP API, Lambdas, CloudWatch LogGroups & Alarms | **Billable AWS resources created** under pay-as-you-go metering (`ap-south-1`) |
-| **Amplify App Creation & Hosting** | Builds & hosts `frontend/dist` Vite SPA on AWS CDN | **Billable Amplify build/hosting minutes & egress** beyond Free Tier |
+| **Worker & Simulation SQS Timing** | `WorkerFunction` Timeout=`20s`, Batch=`5`, Window=`0s` -> `ScenarioProcessingQueue` `VisibilityTimeout=120s` (`6×20s`). `SimulationControllerFunction` Timeout=`90s`, Batch=`1`, Window=`0s` -> `SimulationCycleQueue` **`VisibilityTimeout=540s` (`6×90s`)**. Both queues set **`maxReceiveCount: 5`**. | FIXED & VERIFIED |
+| **IAM Scope & Conditions** | `PassengerPostConfirmationGroupPolicy` extracted to standalone `AWS::IAM::Policy` on exact `!GetAtt PassengerUserPool.Arn` (zero `userpool/${AWS::Region}_*` wildcard); `OperatorVerifyAuthRole` enforces `LeadingKeys: ["OP_AUTH#*"]` matching `dynamo_keys.py` (`OP_AUTH#CODE#CURRENT`); `SimulationControllerRole` Bedrock `InvokeModel` scoped strictly to exact `6` APAC destination model ARNs + profile ARN; `aws:SourceArn` + `aws:SourceAccount` on queue policies; `WorkerExecutionRole` retains `ScenarioProcessingDLQ` strictly for implemented `ScenarioDlqTrigger`. | FIXED & VERIFIED |
+| **Atomic Cumulative AI Caps** | DynamoDB `QUOTA#DAILY#<YYYY-MM-DD>` & `QUOTA#MONTHLY#<YYYY-MM>` enforce `10` runs/day, `60` cycles/day, `60` AI calls/day, `300` cycles/mo, `300` AI calls/mo atomically BEFORE SageMaker/Bedrock calls; exceeding cap stops safely (`ABORTED`, `SIM#ACTIVE_LOCK` released, `0` AI calls). | IMPLEMENTED & VERIFIED |
+| **Production CORS** | Parameter `AllowedCorsOrigins` in staged `deploy` commands & [demo-ap-south-1.template.json](../infrastructure/parameters/demo-ap-south-1.template.json) explicitly preserves `https://railfrost.amplify.app` (never overwriting live production with `http://localhost:5173` or `*`). | FIXED & VERIFIED |
+| **FinOps Exposure (ex-18% GST)** | `apac.amazon.nova-lite-v1:0` (`$0.071/1M` in, `$0.284/1M` out in Mumbai) + SageMaker `2048 MB` (`$0.00004/s`; `2`-mo conditional FT) + `~125–130` DynamoDB TransactWRUs/cycle = `~$0.003–$0.004` per 6-cycle run, `~$0.039/day` cap; combined V2+V3 monthly max **`~$5.20–$9.15/mo` gross / `~$0.45–$2.35/mo` clean FT**. Full breakdown in [COST_ESTIMATE.md](COST_ESTIMATE.md). | VERIFIED |
 
 ---
 
-## 2. Exact AWS Resource Approval Table (`ap-south-1`)
+## 3. Recommended Ordered Deployment Sequence (Preserving Live Stack)
 
-| Resource (Qty) | Configuration Summary | IAM / Security Scope | Data Retention |
-| :--- | :--- | :--- | :--- |
-| `RailfrostTable` (`1` DynamoDB Table) | `PAY_PER_REQUEST`, `PK`/`SK` keys, SSE enabled | Accessed via exact Table ARN only (no `Scan`) | **7 days** TTL (`expires_at`) on all ephemeral items & indexes |
-| `RailfrostFixturesBucket` + Policy (`1` Bucket + `1` Policy) | Private, all 4 Public Access Blocks `true`, Versioning `Enabled`, `AES256`, TLS-only `Deny` policy | Lambdas hold `s3:GetObject` strictly on `${DatasetVersion}/*` | Retained object versions until explicitly emptied/deleted |
-| `ScenarioBus` + `ScenarioRequestedRule` (`1` Bus + `1` Rule) | Custom bus `railfrost-${env}-scenarios`, matches `railfrost.command` / `ScenarioRequested` | `CommandExecutionRole` only `PutEvents` to Bus ARN | Transient event routing |
-| `ScenarioProcessingQueue` + Policy + `ScenarioProcessingDLQ` (`2` Queues + `1` Policy) | `VisibilityTimeout: 120s`, `maxReceiveCount: 3`, SSE enabled | EventBridge `sqs:SendMessage` gated by `aws:SourceArn`; Worker consumes SQS | **7 days** (`604800s`) SQS message retention |
-| `OperatorUserPool` + `operator` Group + Client (`1` Pool + `1` Group + `1` Client) | `AllowAdminCreateUserOnly: true`, `GenerateSecret: false`, `PreventUserExistenceErrors: ENABLED`, `USER_SRP_AUTH` | JWT verified at HTTP API + Python `_require_operator_jwt` | Operator account records until deleted |
-| `RailfrostHttpApi` (`1` HTTP API) | `$default` stage, `10 rps` / `20 burst` throttle, parameterized `AllowedCorsOrigins` | 4 public routes + 2 JWT-protected `/v1/operator/*` routes | HTTP access logs retained **7 days** |
-| `CommandFunction` + `CommandExecutionRole` (`1` Lambda + `1` Role) | Python 3.12, `arm64`, 256 MB, `20s` | Scoped DynamoDB, `PutEvents`, `GetObject`, DLQ `GetQueueAttributes`, LogGroup | Execution logs retained **7 days** |
-| `WorkerFunction` + `WorkerExecutionRole` (`1` Lambda + `1` Role) | Python 3.12, `arm64`, 256 MB, `20s`, `BatchSize: 5`, `ReportBatchItemFailures` | Scoped SQS queue/DLQ consume, DynamoDB state/idempotency, `GetObject`, LogGroup | Execution logs retained **7 days** |
-| CloudWatch LogGroups (`3`) & Alarms (`4`) | API Gateway + Command + Worker LogGroups; Alarms for DLQ visible, DLQ exhausted, Command errors, Worker errors | Scoped log group ARNs | Log retention **7 days** |
-| `OperatorAlertTopic` (`0` created by default) | Conditional `IsSnsDispatchEnabled` (`EnableSnsDispatch='false'`) | Omitted unless explicitly enabled later | N/A |
-| Amplify Hosting App (`1` external SPA app) | Static SPA build (`frontend/dist`), zero backend runtime SSR | Receives public endpoints & pool IDs only (zero secrets) | Build artifacts until app deleted |
-
----
-
-## 3. Cost Estimates, Ongoing Charges & Public Endpoint Implications
-
-| Usage Profile (`ap-south-1`, ex-18% GST) | Volume Assumptions | Gross Pre-Free-Tier Cost | Effective Monthly Estimate |
-| :--- | :--- | :--- | :--- |
-| **Low / Demo (Scenario A)** | 50 scenarios/mo, 500 API reqs, 2 MAUs, 0.05 GB logs | `~$1.83 / mo` | **`~$0.01–$0.20 / mo`** |
-| **Hackathon Usage (Scenario B)** | 3,000 scenarios/mo, 20k API reqs, 10 MAUs, 0.3 GB logs | `~$3.46 / mo` | **`~$0.09–$1.03 / mo`** *(up to ~$3.46 if account CW Free Tier consumed)* |
-| **Higher Usage (Scenario C)** | 100k scenarios/mo, 600k API reqs, 250 MAUs, 10 GB logs | `~$23.77 / mo` | **`~$10.40–$12.65 / mo`** |
-
-- **Possible Ongoing Charges After Demo:** Even with zero traffic, **4 CloudWatch Alarms (`$0.10`/alarm above 10-alarm free tier)** and **retained Amplify builds/S3 versions (`$0.023–$0.025/GB-mo`)** incur minor monthly fees until torn down cleanly.
-- **Public Endpoint Implications:** API Gateway endpoints `POST /v1/scenarios`, `GET /v1/scenarios/{id}`, `GET /v1/corridors/{id}`, and `GET /v1/stations/{id}/zones` are unauthenticated so guests/judges can view Split Live Demo & Passenger Mobile. Abuse is mitigated via HTTP API throttling (`10 rps / 20 burst`), `64 KB` body cap, PII rejection, and synthetic-only `demo-corridor-v1` fixtures. `/v1/operator/*` endpoints fail closed (`401`/`403`) without a Cognito `operator` JWT.
-
-## 4. Deployment Sequence, Rollback & Residual Risks
-
-1. **Sequence:** Follow Steps 1–17 in [AWS_CONSOLE_DEPLOYMENT_GUIDE.md](file:///C:/Users/nasir/OneDrive/Desktop/RAILFROST/docs/AWS_CONSOLE_DEPLOYMENT_GUIDE.md) (`sam validate --lint` -> `sam build` -> Change Set review -> Execute -> upload 5 `demo-corridor-v1` JSON fixtures to S3 -> create Cognito `operator` user -> configure Amplify static app -> lock `AllowedCorsOrigins`).
-2. **Rollback Plan:** Execute [DEPLOYMENT_ROLLBACK.md](file:///C:/Users/nasir/OneDrive/Desktop/RAILFROST/docs/DEPLOYMENT_ROLLBACK.md) (redeploy prior Amplify build / revert CloudFormation change set / empty versioned S3 bucket prior to full stack deletion).
-3. **Residual Risks & Conditions:**
-   - AWS Budget alerts do not impose hard spending caps.
-   - Missing S3 fixture upload causes `DATASET_OBJECT_MISSING` failures until the 5 files are uploaded cleanly.
-   - Unauthenticated `POST /v1/scenarios` throttling (`10 rps`) protects against high bursts, while sustained bots below threshold could increment DynamoDB/Lambda metering unless monitored.
+1. **Preflight Local Validation (`$0.00`):** Run `unittest`, `validate_phase1.py`, Vitest/Vite build, `sam validate --lint`, and `sam build`.
+2. **Stage 1 — Update CloudFormation Stack Without Enabling SageMaker (`--no-execute-changeset` preview first):**
+   ```powershell
+   sam build --template-file infrastructure/template.yaml
+   sam deploy --template-file .aws-sam/build/template.yaml --region ap-south-1 --profile nasir-admin --stack-name railfrost-demo --resolve-s3 --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset --parameter-overrides EnvironmentName=demo EngineBundleVersion=2.0.0 DatasetVersion=demo-corridor-v1 EnableSnsDispatch=false EnableSageMakerEndpoint=false LogRetentionDays=7 EphemeralTtlDays=7 AllowedCorsOrigins=https://railfrost.amplify.app DesignatedOperatorUsername=railfrost-command-operator BedrockModelId=apac.amazon.nova-lite-v1:0
+   ```
+   Verify in AWS Console Change Set that `RailfrostTable`, `RailfrostFixturesBucket`, and `OperatorUserPool` (`ap-south-1_7UjRG9BL3`) show **Modify (`Replacement: False`)** — abort immediately if any stateful resource shows `Replacement: True`.
+3. **Upload `demo-corridor-v2` Fixtures + Trained ML Tarball to `$PlannedFixturesBucket`:**
+   Upload `datasets/demo-corridor-v2/*` into `s3://<PlannedFixturesBucketName>/demo-corridor-v2/` and `.aws-sam/ml-artifacts/rf-delay-gbdt-v3.0.1/model.tar.gz` into `s3://<PlannedFixturesBucketName>/ml/rf-delay-gbdt-v3.0.1/model.tar.gz` **before** enabling SageMaker (never overwrite archived `ml/rf-delay-gbdt-v3.0.0/model.tar.gz`).
+4. **Stage 2 — Conditional SageMaker Serverless Activation (Optional):**
+   Confirm `DelayForecastModel` sets `SAGEMAKER_PROGRAM=inference.py`, `SAGEMAKER_SUBMIT_DIRECTORY=/opt/ml/model/code`, `SAGEMAKER_CONTAINER_LOG_LEVEL=20`, and `SAGEMAKER_REGION=!Ref AWS::Region`, and `DelayForecastEndpointLogGroup` uses `DeletionPolicy: Retain` + `UpdateReplacePolicy: Retain` (so CloudWatch logs persist across rollback; verify `/aws/sagemaker/Endpoints/railfrost-demo-delay-forecast` does not already exist before CloudFormation `CREATE`). Re-run with `EnableSageMakerEndpoint=true` once `ml/rf-delay-gbdt-v3.0.1/model.tar.gz` is verified in S3.
+5. **Operator Access Code Issuance & Amplify Env Cutover:**
+   Verify existing `railfrost-command-operator` remains intact in `OperatorUserPool`, mint temporary 128-bit OTPs via `scripts/issue_operator_access_code.py --table-name railfrost-demo-state --operator-username railfrost-command-operator` (`--revoke` for immediate invalidation), configure Amplify env vars (`PlannedOperatorCommandClientId`, `PlannedPassengerUserPoolId`, `PlannedPassengerUserPoolClientId`, preserving `https://railfrost.amplify.app`), and execute live AWS verification (`POST /v1/scenarios` auth, 1 bounded simulation cycle, Passenger signup isolation).
+6. **Rollback Plan:** Follow [DEPLOYMENT_ROLLBACK.md](DEPLOYMENT_ROLLBACK.md) (`UPDATE_ROLLBACK_COMPLETE` automatic on failed update without losing DynamoDB `RailfrostTable` or V2 operator pool; redeploy good commit if code regresses; empty versioned S3 objects before any full teardown).
 
 ---
 
-## 5. Founder Sign-Off Decision Gate
+## 4. Founder Sign-Off Gate
 
-- [ ] **APPROVED** — Founder authorizes `sam deploy` & AWS Console execution under parameters above.
-- [ ] **REJECTED / HOLD** — Keep local-only until revisions noted below are resolved.
+- [ ] **APPROVED FOR CHANGE-SET PREVIEW & STAGED `railfrost-demo` UPDATE**
+- [ ] **HOLD / REVISE**
 
 **Reviewer:** ___________________________  **Date (UTC/IST):** ___________________

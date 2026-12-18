@@ -54,6 +54,10 @@ class IdempotencyConflictError(RailfrostError):
     """Raised when an Idempotency-Key is reused with a different canonical input_hash."""
 
 
+class QuotaExceededError(RailfrostError):
+    """Raised when configured daily or monthly simulation/AI cumulative limits are reached."""
+
+
 class DatasetLoadError(RailfrostError):
     """Raised when private S3 dataset loading or validation fails."""
 

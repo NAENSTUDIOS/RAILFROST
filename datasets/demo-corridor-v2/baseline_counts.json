@@ -1,0 +1,113 @@
+{
+  "data_mode": "DEMO_DATA",
+  "dataset_version": "demo-corridor-v2",
+  "schema_version": "3.0.0",
+  "source_id": "demo-corridor-v2-baselines",
+  "source_timestamp": "2026-12-17T03:00:00Z",
+  "window_minutes": 15,
+  "limitations": [
+    "Synthetic baseline counts only; never derived from CCTV, Wi-Fi probes, or ticketing feeds.",
+    "Zones with UNKNOWN baseline or capacity preserve UNKNOWN."
+  ],
+  "zone_baselines": [
+    {
+      "station_id": "DEMO-STN-01",
+      "zone_id": "ZONE-CONCOURSE",
+      "occupancy_baseline": 90,
+      "average_group_size": 1.6,
+      "estimated_exits_per_window": 24,
+      "source_id": "demo-corridor-v2-baselines",
+      "source_timestamp": "2026-12-17T03:00:00Z"
+    },
+    {
+      "station_id": "DEMO-STN-01",
+      "zone_id": "ZONE-PF-1",
+      "occupancy_baseline": 75,
+      "average_group_size": 1.5,
+      "estimated_exits_per_window": 20,
+      "source_id": "demo-corridor-v2-baselines",
+      "source_timestamp": "2026-12-17T03:00:00Z"
+    },
+    {
+      "station_id": "DEMO-STN-02",
+      "zone_id": "ZONE-CONCOURSE",
+      "occupancy_baseline": 85,
+      "average_group_size": 1.7,
+      "estimated_exits_per_window": 18,
+      "source_id": "demo-corridor-v2-baselines",
+      "source_timestamp": "2026-12-17T03:00:00Z"
+    },
+    {
+      "station_id": "DEMO-STN-02",
+      "zone_id": "ZONE-PF-1",
+      "occupancy_baseline": 72,
+      "average_group_size": 1.5,
+      "estimated_exits_per_window": 15,
+      "source_id": "demo-corridor-v2-baselines",
+      "source_timestamp": "2026-12-17T03:00:00Z"
+    },
+    {
+      "station_id": "DEMO-STN-03",
+      "zone_id": "ZONE-CONCOURSE",
+      "occupancy_baseline": 165,
+      "average_group_size": 1.6,
+      "estimated_exits_per_window": 35,
+      "source_id": "demo-corridor-v2-baselines",
+      "source_timestamp": "2026-12-17T03:00:00Z"
+    },
+    {
+      "station_id": "DEMO-STN-03",
+      "zone_id": "ZONE-PF-1",
+      "occupancy_baseline": 115,
+      "average_group_size": 1.6,
+      "estimated_exits_per_window": 26,
+      "source_id": "demo-corridor-v2-baselines",
+      "source_timestamp": "2026-12-17T03:00:00Z"
+    },
+    {
+      "station_id": "DEMO-STN-03",
+      "zone_id": "ZONE-PF-2",
+      "occupancy_baseline": 98,
+      "average_group_size": 1.5,
+      "estimated_exits_per_window": 22,
+      "source_id": "demo-corridor-v2-baselines",
+      "source_timestamp": "2026-12-17T03:00:00Z"
+    },
+    {
+      "station_id": "DEMO-STN-03",
+      "zone_id": "ZONE-WAITING-ANNEX",
+      "occupancy_baseline": 40,
+      "average_group_size": 1.4,
+      "estimated_exits_per_window": 10,
+      "source_id": "demo-corridor-v2-baselines",
+      "source_timestamp": "2026-12-17T03:00:00Z"
+    },
+    {
+      "station_id": "DEMO-STN-04",
+      "zone_id": "ZONE-CONCOURSE",
+      "occupancy_baseline": 80,
+      "average_group_size": 1.5,
+      "estimated_exits_per_window": 28,
+      "source_id": "demo-corridor-v2-baselines",
+      "source_timestamp": "2026-12-17T03:00:00Z"
+    },
+    {
+      "station_id": "DEMO-STN-04",
+      "zone_id": "ZONE-PF-2",
+      "occupancy_baseline": 65,
+      "average_group_size": 1.5,
+      "estimated_exits_per_window": 24,
+      "source_id": "demo-corridor-v2-baselines",
+      "source_timestamp": "2026-12-17T03:00:00Z"
+    },
+    {
+      "station_id": "DEMO-STN-05",
+      "zone_id": "ZONE-CONCOURSE",
+      "occupancy_baseline": 55,
+      "average_group_size": 1.4,
+      "estimated_exits_per_window": 16,
+      "source_id": "demo-corridor-v2-baselines",
+      "source_timestamp": "2026-12-17T03:00:00Z"
+    }
+  ]
+}

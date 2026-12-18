@@ -9,7 +9,15 @@ from typing import Any
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
-from railfrost.domain.constants import DATASET_VERSION, DataMode
+from railfrost.domain.constants import (
+    DATASET_VERSION,
+    DataMode,
+    REQUIRED_INCIDENT_TEMPLATES_COUNT,
+    REQUIRED_PLATFORMS_COUNT,
+    REQUIRED_TRAIN_SERVICES_COUNT,
+    SIMULATION_DATASET_VERSION,
+    SYNTHETIC_PASSENGER_COHORT_TOTAL,
+)
 from railfrost.domain.exceptions import (
     ContractValidationError,
     DatasetLoadError,
@@ -26,6 +34,16 @@ REQUIRED_DATASET_FILES: tuple[str, ...] = (
     "baseline_counts.json",
 )
 
+REQUIRED_V2_SIMULATION_FILES: tuple[str, ...] = (
+    "dataset_metadata.json",
+    "stations.json",
+    "services.json",
+    "station_graphs.json",
+    "baseline_counts.json",
+    "passenger_cohorts.json",
+    "incident_templates.json",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class CorridorDatasetBundle:
@@ -37,6 +55,8 @@ class CorridorDatasetBundle:
     services: dict[str, Any]
     station_graphs: dict[str, Any]
     baseline_counts: dict[str, Any]
+    passenger_cohorts: dict[str, Any] | None = None
+    incident_templates: dict[str, Any] | None = None
 
     def get_corridor_payload(self, corridor_id: str) -> dict[str, Any]:
         """Return read-only corridor summary matching GET /v1/corridors/{corridorId}."""
@@ -143,12 +163,31 @@ def validate_dataset_document(
         "services.json": ("corridor_id", "services"),
         "station_graphs.json": ("station_graphs",),
         "baseline_counts.json": ("zone_baselines",),
+        "passenger_cohorts.json": ("corridor_id", "total_passengers", "cohorts"),
+        "incident_templates.json": ("corridor_id", "templates"),
     }
     for req_key in required_top_keys.get(filename, ()):
         if req_key not in payload:
             raise DatasetLoadError(
                 "INVALID_DATASET_SCHEMA",
                 f"Dataset object '{filename}' missing required key '{req_key}'.",
+            )
+    if filename == "passenger_cohorts.json":
+        cohorts = payload.get("cohorts")
+        if not isinstance(cohorts, list) or not cohorts:
+            raise DatasetLoadError("INVALID_DATASET_SCHEMA", "passenger_cohorts.json must include non-empty cohorts.")
+        total_sum = sum(int(c.get("passenger_count", 0)) for c in cohorts if isinstance(c, dict))
+        if payload.get("total_passengers") != SYNTHETIC_PASSENGER_COHORT_TOTAL or total_sum != SYNTHETIC_PASSENGER_COHORT_TOTAL:
+            raise DatasetLoadError(
+                "INVALID_DATASET_SCHEMA",
+                f"passenger_cohorts.json must total exactly {SYNTHETIC_PASSENGER_COHORT_TOTAL} passengers.",
+            )
+    if filename == "incident_templates.json":
+        templates = payload.get("templates")
+        if not isinstance(templates, list) or len(templates) != REQUIRED_INCIDENT_TEMPLATES_COUNT:
+            raise DatasetLoadError(
+                "INVALID_DATASET_SCHEMA",
+                f"incident_templates.json must define exactly {REQUIRED_INCIDENT_TEMPLATES_COUNT} templates.",
             )
     return payload
 
@@ -221,18 +260,37 @@ class S3FixtureRepository:
     ) -> CorridorDatasetBundle:
         """Load and validate all versioned dataset objects from private S3."""
         clean_version = dataset_version.strip() if isinstance(dataset_version, str) else ""
-        if clean_version != DATASET_VERSION:
+        if clean_version not in {DATASET_VERSION, SIMULATION_DATASET_VERSION}:
             raise ContractValidationError(
                 "UNSUPPORTED_DATASET_VERSION",
-                f"Unsupported dataset_version '{clean_version}'; locked version is '{DATASET_VERSION}'.",
+                f"Unsupported dataset_version '{clean_version}'.",
             )
 
+        required_files = (
+            REQUIRED_V2_SIMULATION_FILES
+            if clean_version == SIMULATION_DATASET_VERSION
+            else REQUIRED_DATASET_FILES
+        )
         loaded: dict[str, dict[str, Any]] = {}
-        for filename in REQUIRED_DATASET_FILES:
+        for filename in required_files:
             loaded[filename] = self._get_json_object(
                 dataset_version=clean_version,
                 filename=filename,
             )
+
+        if clean_version == SIMULATION_DATASET_VERSION:
+            services = loaded["services.json"].get("services", [])
+            platforms = loaded["stations.json"].get("platforms", [])
+            if len(services) != REQUIRED_TRAIN_SERVICES_COUNT:
+                raise DatasetLoadError(
+                    "INVALID_DATASET_SCHEMA",
+                    f"{clean_version} must define exactly {REQUIRED_TRAIN_SERVICES_COUNT} services.",
+                )
+            if len(platforms) != REQUIRED_PLATFORMS_COUNT:
+                raise DatasetLoadError(
+                    "INVALID_DATASET_SCHEMA",
+                    f"{clean_version} must define exactly {REQUIRED_PLATFORMS_COUNT} hub platforms.",
+                )
 
         return CorridorDatasetBundle(
             dataset_version=clean_version,
@@ -241,4 +299,6 @@ class S3FixtureRepository:
             services=loaded["services.json"],
             station_graphs=loaded["station_graphs.json"],
             baseline_counts=loaded["baseline_counts.json"],
+            passenger_cohorts=loaded.get("passenger_cohorts.json"),
+            incident_templates=loaded.get("incident_templates.json"),
         )

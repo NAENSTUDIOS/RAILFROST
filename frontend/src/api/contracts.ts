@@ -411,6 +411,8 @@ export interface DlqArchiveItem {
   message_id: string;
   receive_count: number;
   reason_code: string;
+  dlq_origin?: string;
+  eventbridge_failure?: Record<string, string>;
   archived_at: string;
 }
 
@@ -456,6 +458,375 @@ export interface PublicErrorResponse {
     message: string;
   };
   provenance?: ProvenanceEnvelope;
+}
+
+/* ---------- RAILFROST 3.0 Autonomous Simulation, ML, AI & Isolated Passenger Contracts ---------- */
+
+export const SIMULATION_BUNDLE_VERSION = "3.0.0" as const;
+export const SIMULATION_DATASET_VERSION = "demo-corridor-v2" as const;
+export const DEFAULT_SIMULATION_MAX_CYCLES = 6;
+export const MAX_SIMULATION_CYCLES_CAP = 20;
+export const MIN_SIMULATION_INTERVAL_SECONDS = 60;
+
+export type SimulationRunState =
+  | "RUNNING"
+  | "PAUSED"
+  | "STOPPING"
+  | "RECOVERY_REQUIRED"
+  | "COMPLETED"
+  | "ABORTED"
+  | "FAILED";
+
+export interface IncidentTemplateDisruption {
+  disruption_type: string;
+  affected_service_id: string;
+  origin_station_id: string;
+  seed_delay_minutes: number;
+}
+
+export interface IncidentTemplateSpec {
+  template_id: string;
+  title: string;
+  category?: string;
+  severity: DisruptionSeverity | string;
+  disruptions: IncidentTemplateDisruption[];
+  platform_surge: Record<string, number>;
+  lift_pf2_status: "AVAILABLE" | "UNAVAILABLE" | "UNKNOWN" | string;
+  include_unknown_annex: boolean;
+  stale_telemetry: boolean;
+  unknown_transfer_policy?: boolean;
+  unknown_pf2_baseline?: boolean;
+  conflicting_source?: boolean;
+  scenario_category?: string;
+  composition_mode?: "SEED_TEMPLATE" | "DYNAMIC_COMPOSED" | string;
+}
+
+export interface PassengerCohortSpec {
+  cohort_id: string;
+  label: string;
+  passenger_count: number;
+  from_service_id: string;
+  to_service_id: string | null;
+  transfer_link_id?: string | null;
+  platform_zone_id: string;
+  origin_node_id: string;
+  destination_node_id: string;
+  step_free_required: boolean;
+  avoid_crowded_zones: boolean;
+}
+
+export interface TrainForecastSummary {
+  service_id: string;
+  service_name?: string;
+  disrupted: boolean;
+  seed_delay_minutes: number;
+  predicted_hub_delay_minutes: number;
+  leg_count: number;
+  mean_dwell_minutes: number;
+}
+
+export interface PlatformSummary {
+  station_id: string;
+  zone_id: string;
+  pressure_band: PressureBand | string;
+  pressure_ratio: number | null;
+  estimated_occupancy: number | UnknownValue;
+  configured_capacity: number | UnknownValue;
+}
+
+export interface SageMakerPredictionRow {
+  service_id: string;
+  predicted_delay_minutes: number | UnknownValue;
+  simulated_delay_minutes: number | UnknownValue;
+  signed_error_minutes: number | null;
+  abs_error_minutes: number | null;
+  interval_low_minutes: number | UnknownValue;
+  interval_high_minutes: number | UnknownValue;
+  within_prediction_band: boolean | null;
+  confidence_score: number | UnknownValue;
+}
+
+export interface SageMakerBatchResult {
+  status: string;
+  endpoint_name: string;
+  model_version: string;
+  feature_schema_version?: string;
+  predicted_at: string;
+  batch_size: number;
+  invocation_count: number;
+  reason_code?: string;
+  predictions: SageMakerPredictionRow[];
+  error_metrics: {
+    mae_minutes: number | UnknownValue;
+    rmse_minutes: number | UnknownValue;
+    interval_coverage: number | UnknownValue;
+    mean_confidence: number | UnknownValue;
+  };
+  limitation_notice: string;
+}
+
+export interface BedrockCycleAnalysis {
+  director_source: string;
+  model_id: string;
+  composition_mode?: "SEED_TEMPLATE" | "DYNAMIC_COMPOSED" | string;
+  analyst_summary?: string;
+  executive_summary?: string;
+  incident_explanation?: string;
+  evidence_findings?: string[];
+  discrepancies?: string[];
+  discrepancies_identified?: string[];
+  uncertainty_notes?: string[];
+  weaknesses_identified?: string[];
+  missing_evidence?: string[];
+  limitations?: string[];
+  limitations_disclosed?: string[];
+  recommended_simulation_adjustments?: string[];
+  recalled_playbooks?: Array<{ playbook_id?: string; template_id?: string; validation_status?: string }>;
+  recalled_playbook_ids?: string[];
+  recalled_playbook_evaluations?: Array<{
+    playbook_id: string;
+    template_id: string;
+    validation_status: string;
+    applicable: boolean;
+    reason: string;
+  }>;
+  next_selection_rationale?: string;
+  next_cycle_plan?: {
+    template_id: string;
+    title: string;
+    severity: string;
+    scenario_category?: string;
+    composition_mode?: string;
+    rationale?: string;
+    director_source: string;
+    candidate_adjustment?: {
+      dwell_absorption_bonus_minutes: number;
+      staggered_boarding_relief_ratio: number;
+      pre_transfer_advisory_lead_minutes: number;
+      adjustment_version: string;
+    };
+  } | null;
+}
+
+export interface CandidateComparisonResult {
+  adjustment_tested: Record<string, unknown>;
+  baseline_metrics: Record<string, number | UnknownValue>;
+  candidate_metrics: Record<string, number | UnknownValue>;
+  deltas: {
+    mean_train_delay_minutes_delta: number;
+    at_risk_passengers_delta: number;
+    eligible_notice_passengers_delta: number;
+    step_free_verified_passengers_delta: number;
+    max_platform_pressure_ratio_delta: number | UnknownValue;
+  };
+  recalled_playbook_id?: string | null;
+  recalled_playbook_evaluations?: Array<{
+    playbook_id: string;
+    template_id: string;
+    validation_status: string;
+    applicable: boolean;
+    reason: string;
+  }>;
+  improvement_validated: boolean;
+  safety_note: string;
+}
+
+export interface SimulationCycleRecord {
+  cycle_index: number;
+  artifacts: {
+    META?: Record<string, unknown>;
+    STATE?: {
+      plan: IncidentTemplateSpec & { incident_fingerprint?: string; director_source?: string };
+      trains: TrainForecastSummary[];
+      platforms: PlatformSummary[];
+      passenger_summary: Record<string, number>;
+      cohort_outcomes: Array<Record<string, unknown>>;
+    };
+    "ENGINE#FOGCAST"?: Record<string, unknown>;
+    "ENGINE#FOGBRIDGE"?: Record<string, unknown>;
+    "ENGINE#PLATFORMFLOW"?: Record<string, unknown>;
+    "ENGINE#JOURNEYGUARD"?: Record<string, unknown>;
+    "ENGINE#ALERT_GATE"?: Record<string, unknown>;
+    "ML#SAGEMAKER"?: SageMakerBatchResult;
+    "AI#BEDROCK"?: BedrockCycleAnalysis;
+    "IMPROVEMENT#COMPARISON"?: CandidateComparisonResult;
+  };
+}
+
+export interface SimulationRunMeta {
+  run_id: string;
+  corridor_id: string;
+  state: SimulationRunState;
+  state_version?: number;
+  stop_requested: boolean;
+  current_cycle: number;
+  max_cycles: number;
+  interval_seconds: number;
+  started_at: string;
+  updated_at: string;
+  persisted_at?: string;
+  covered_template_ids?: string[];
+  journey_access_code?: string;
+  latest_passenger_view?: PassengerSafeAdvisory;
+}
+
+export interface ValidatedPlaybookRecord {
+  playbook_id: string;
+  template_id: string;
+  incident_fingerprint: string;
+  incident_type?: string;
+  affected_services?: string[];
+  validation_status?: "VALIDATED" | "REJECTED_NO_GAIN" | "NOT_APPLICABLE" | string;
+  applicable_conditions?: Record<string, unknown>;
+  adjustment: Record<string, unknown>;
+  deltas: Record<string, unknown>;
+  model_version?: string;
+  ruleset_version?: string;
+  validated_at: string;
+  source_run_id: string;
+  source_cycle_index: number;
+}
+
+export interface SimulationCycleDlqRecord {
+  dlq_sk?: string;
+  entity_type?: string;
+  dlq_classification?: string;
+  dlq_origin?: string;
+  run_id: string;
+  cycle_event_id: string;
+  cycle_index: number;
+  state_version?: number;
+  receive_count: number;
+  reason_code: string;
+  archived_at: string;
+  recovery_status?: string;
+  manual_recovery_required?: boolean;
+  recovered_at?: string;
+}
+
+export interface SimulationCatalogResponse extends ProvenanceEnvelope {
+  runs: SimulationRunMeta[];
+  validated_playbooks: ValidatedPlaybookRecord[];
+  dlq_simulation_cycles?: SimulationCycleDlqRecord[];
+  incident_templates: IncidentTemplateSpec[];
+  passenger_cohorts: {
+    total_passengers?: number;
+    cohorts?: PassengerCohortSpec[];
+  };
+  services: Array<Record<string, unknown>>;
+  stations: Array<Record<string, unknown>>;
+}
+
+export interface SimulationRunBundleResponse extends ProvenanceEnvelope {
+  meta: SimulationRunMeta;
+  cycles: SimulationCycleRecord[];
+}
+
+export interface StartSimulationRequest {
+  max_cycles: number;
+  interval_seconds: number;
+  initial_template_id: string;
+}
+
+export interface StartSimulationResponse extends ProvenanceEnvelope {
+  run_id: string;
+  corridor_id: string;
+  state: SimulationRunState;
+  current_cycle: number;
+  max_cycles: number;
+  interval_seconds: number;
+  initial_template_id: string;
+  journey_access_code: string;
+  first_cycle_event_id: string;
+}
+
+export interface StopSimulationResponse extends ProvenanceEnvelope {
+  run_id: string;
+  state: SimulationRunState;
+  stop_requested: boolean;
+  current_cycle: number;
+  max_cycles: number;
+  updated_at: string;
+}
+
+export interface PauseResumeSimulationResponse extends ProvenanceEnvelope {
+  run_id: string;
+  state: SimulationRunState;
+  state_version?: number;
+  current_cycle: number;
+  max_cycles: number;
+  next_cycle_index?: number;
+  next_cycle_event_id?: string;
+  dispatch_status?: string;
+  updated_at: string;
+  persisted_at?: string;
+}
+
+export interface PassengerSafeAdvisory {
+  occurred_at: string;
+  incident_title: string;
+  severity: string;
+  freshness_status: FreshnessStatus | string;
+  stale_warning?: string | null;
+  service_updates: Array<{
+    service_label?: string;
+    service_id?: string;
+    service_name?: string;
+    predicted_hub_delay_minutes?: number | UnknownValue;
+    predicted_arrival_utc?: string;
+  }>;
+  transfer_status: string;
+  transfer_explanation: string;
+  crowding_summary?: string;
+  platform_crowding?: Array<{
+    area_label?: string;
+    crowding_label: string;
+    pressure_band?: string;
+  }>;
+  accessible_route_status: string;
+  accessibility_state?: string;
+  accessible_route_explanation: string;
+  verified_path_steps?: Array<{
+    from_label: string;
+    to_label: string;
+    walk_minutes?: number | null;
+  }>;
+  passenger_information_allowed: boolean;
+  passenger_guidance_headline: string;
+  passenger_guidance_detail: string;
+  data_disclaimer: string;
+}
+
+export interface PassengerJourneySummary {
+  run_id: string;
+  corridor_label?: string;
+  corridor_id?: string;
+  state: string;
+  state_version?: number;
+  updated_at: string;
+  persisted_at?: string;
+  joined: boolean;
+  joined_at?: string;
+  step_free_required?: boolean;
+  avoid_crowded_zones?: boolean;
+  passenger_advisory: PassengerSafeAdvisory | null;
+  synthetic_disclosure: string;
+}
+
+export interface PassengerJoinRequest {
+  journey_access_code: string;
+  step_free_required: boolean;
+  avoid_crowded_zones: boolean;
+}
+
+export interface PassengerJoinResponse {
+  journey: PassengerJourneySummary;
+  synthetic_disclosure: string;
+}
+
+export interface PassengerJourneysResponse {
+  journeys: PassengerJourneySummary[];
+  synthetic_disclosure: string;
 }
 
 export function formatUtcToIstLabel(utcIsoTimestamp: string | null | undefined): string {

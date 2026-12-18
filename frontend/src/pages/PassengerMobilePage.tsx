@@ -1,208 +1,845 @@
-import { formatUtcToIstLabel, type ScenarioStatusResponse } from "../api/contracts";
-import { ProvenanceBanner } from "../components/ProvenanceBanner";
-import { StatusBadge, toneForStatus } from "../components/StatusBadge";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import type { RailfrostApiClient } from "../api/client";
+import type { CognitoPassengerAuthClient, PassengerSession } from "../api/cognitoAuth";
+import type {
+  FogbridgeResultPayload,
+  PassengerJourneySummary,
+  PassengerSafeAdvisory,
+  ScenarioStatusResponse,
+} from "../api/contracts";
+import { translateApiError, type TranslatedApiError } from "../api/errorMessages";
+import { PassengerAuthCard } from "../components/PassengerAuthCard";
+import {
+  formatDelaySummaryForPassenger,
+  formatMinutesText,
+  formatPassengerTimeIst,
+  humanizeNodeLabel,
+  humanizePassengerPressure,
+  humanizeServiceLabel,
+  humanizeStationLabel,
+  isMissingOrUnknown,
+} from "../utils/formatting";
 
 export interface PassengerMobilePageProps {
   scenario: ScenarioStatusResponse | null;
-  awsConfigured: boolean;
   isPolling: boolean;
-  errorMessage: string | null;
+  passengerError?: TranslatedApiError | null;
+  isPreview?: boolean;
+  apiClient?: RailfrostApiClient;
+  passengerAuthClient?: CognitoPassengerAuthClient;
+  passengerSession?: PassengerSession | null;
+  onPassengerSessionChange?: (next: PassengerSession | null) => void;
+  passengerAdvisoryOverride?: PassengerSafeAdvisory | null;
+}
+
+function getPassengerConnectionCopy(fogbridge: FogbridgeResultPayload): {
+  tone: "safe" | "warning" | "critical" | "unknown";
+  headline: string;
+  guidance: string;
+} {
+  switch (fogbridge.risk_band) {
+    case "SAFE":
+      return {
+        tone: "safe",
+        headline: "Comfortable Connection Window",
+        guidance: "Expected transfer margin meets standard minimum transfer allowance.",
+      };
+    case "TIGHT":
+      return {
+        tone: "warning",
+        headline: "Tight Connection — Allow Minimal Stops",
+        guidance:
+          "Transfer time is tighter than usual. Head toward your connecting platform once confirmed.",
+      };
+    case "AT_RISK":
+      return {
+        tone: "critical",
+        headline: "Connection At Risk of Being Missed",
+        guidance:
+          "Expected arrival leaves insufficient transfer margin for the scheduled connection. Check rebooking or onward alternatives with station staff.",
+      };
+    default:
+      return {
+        tone: "unknown",
+        headline: "Connection Status Unavailable",
+        guidance:
+          "Onward connection timing could not be confirmed from available corridor schedules.",
+      };
+  }
+}
+
+function getAdvisoryTransferTone(transferStatus: string): "safe" | "warning" | "critical" | "unknown" {
+  switch (transferStatus.toUpperCase()) {
+    case "SAFE":
+      return "safe";
+    case "TIGHT":
+      return "warning";
+    case "AT_RISK":
+      return "critical";
+    default:
+      return "unknown";
+  }
+}
+
+function formatPassengerCorridorLabel(labelOrId: string | undefined): string {
+  const clean = (labelOrId ?? "").trim();
+  if (!clean || clean.toUpperCase().startsWith("DEMO-")) {
+    return "Winter Fog Rail Corridor";
+  }
+  return clean;
+}
+
+function resolveCanonicalAccessibility(advisory: PassengerSafeAdvisory): {
+  state: "STEP_FREE_VERIFIED" | "UNAVAILABLE" | "STALE" | "CONFLICTED" | "NO_KNOWN_STEP_FREE_ROUTE" | "UNKNOWN";
+  tone: "safe" | "warning" | "critical" | "unknown";
+  badgeLabel: string;
+} {
+  const raw = String(advisory.accessibility_state ?? advisory.accessible_route_status ?? "UNKNOWN").toUpperCase();
+  if (advisory.freshness_status === "STALE" || raw === "STALE") {
+    return { state: "STALE", tone: "warning", badgeLabel: "Outdated Feed" };
+  }
+  if (raw === "CONFLICTED") {
+    return { state: "CONFLICTED", tone: "critical", badgeLabel: "Conflicting Reports" };
+  }
+  // Never promote a generic ROUTE_FOUND to STEP_FREE_VERIFIED without explicit FRESH verification
+  if (advisory.freshness_status === "FRESH" && raw === "STEP_FREE_VERIFIED") {
+    return { state: "STEP_FREE_VERIFIED", tone: "safe", badgeLabel: "Step-Free Path Verified" };
+  }
+  if (raw === "UNAVAILABLE") {
+    return { state: "UNAVAILABLE", tone: "critical", badgeLabel: "Facility Unavailable" };
+  }
+  if (raw === "NO_KNOWN_STEP_FREE_ROUTE") {
+    return { state: "NO_KNOWN_STEP_FREE_ROUTE", tone: "warning", badgeLabel: "No Verified Step-Free Route" };
+  }
+  return { state: "UNKNOWN", tone: "unknown", badgeLabel: "Accessibility Unconfirmed" };
+}
+
+function SafeCorridorAdvisoryCard({
+  advisory,
+  corridorLabel,
+  stepFreeRequired,
+  avoidCrowdedZones,
+}: {
+  advisory: PassengerSafeAdvisory;
+  corridorLabel?: string;
+  stepFreeRequired?: boolean;
+  avoidCrowdedZones?: boolean;
+}) {
+  const isStale = advisory.freshness_status === "STALE" || Boolean(advisory.stale_warning);
+  const transferTone = getAdvisoryTransferTone(advisory.transfer_status);
+  const acc = resolveCanonicalAccessibility(advisory);
+  const stepFreeOk = acc.state === "STEP_FREE_VERIFIED";
+  const areaCrowdList = advisory.platform_crowding ?? [];
+  const verifiedSteps = stepFreeOk ? advisory.verified_path_steps ?? [] : [];
+
+  return (
+    <div className="rf-stack" aria-label="Passenger Corridor Advisory">
+      <section className={`rf-card rf-state-card rf-state-card--${isStale ? "warning" : transferTone}`}>
+        <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.4rem" }}>
+          <h2 className="rf-card-title" style={{ margin: 0 }}>
+            {isMissingOrUnknown(advisory.passenger_guidance_headline)
+              ? "Corridor Update"
+              : advisory.passenger_guidance_headline}
+          </h2>
+          <span className={`rf-pill rf-pill--${isStale ? "warning" : transferTone}`}>
+            {advisory.passenger_information_allowed ? "Active Guidance" : "Station Check Advised"}
+          </span>
+        </div>
+        <p style={{ margin: "0 0 0.45rem", fontSize: "0.92rem" }}>
+          {advisory.passenger_guidance_detail}
+        </p>
+        <p className="rf-muted" style={{ margin: 0, fontSize: "0.8rem" }}>
+          General Corridor Advisory · {formatPassengerCorridorLabel(corridorLabel)} · Updated{" "}
+          {formatPassengerTimeIst(advisory.occurred_at)}
+        </p>
+      </section>
+
+      {typeof stepFreeRequired === "boolean" && (
+        <section className="rf-card rf-card--compact" aria-label="Personalized Journey Preferences">
+          <strong style={{ fontSize: "0.85rem" }}>Personalized Guidance Preferences:</strong>{" "}
+          <span className="rf-muted" style={{ fontSize: "0.84rem" }}>
+            {stepFreeRequired ? "Step-free access required" : "Standard station routing"} ·{" "}
+            {avoidCrowdedZones ? "Less-crowded paths preferred" : "Any open concourse"}
+          </span>
+        </section>
+      )}
+
+      {advisory.stale_warning && (
+        <div className="rf-alert rf-alert--warning" role="status">
+          <strong>Live Timing Caution:</strong> {advisory.stale_warning}
+        </div>
+      )}
+
+      {!isStale && advisory.service_updates.length > 0 && (
+        <section className="rf-card" aria-label="Corridor Train Updates">
+          <h3 className="rf-card-subtitle">Corridor Service Estimates</h3>
+          <ul className="rf-leg-list">
+            {advisory.service_updates.map((svc, idx) => (
+              <li key={svc.service_label ?? svc.service_id ?? idx} className="rf-leg-row">
+                <span>
+                  <strong>{svc.service_label ?? humanizeServiceLabel(svc.service_id)}</strong>
+                  {svc.service_name && !svc.service_label ? ` (${svc.service_name})` : ""}
+                </span>
+                <span className="rf-pill rf-pill--warning">
+                  {formatDelaySummaryForPassenger(svc.predicted_hub_delay_minutes)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section className="rf-card" aria-label="Transfer and Station Conditions">
+        <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.45rem" }}>
+          <h3 className="rf-card-subtitle" style={{ margin: 0 }}>
+            Interchange Connection &amp; Accessibility
+          </h3>
+          <span className={`rf-pill rf-pill--${acc.tone}`}>
+            {acc.badgeLabel}
+          </span>
+        </div>
+        <p style={{ margin: "0 0 0.5rem", fontSize: "0.9rem" }}>{advisory.transfer_explanation}</p>
+        <p style={{ margin: "0 0 0.5rem", fontSize: "0.88rem" }}>
+          <strong>Accessibility:</strong> {advisory.accessible_route_explanation}
+        </p>
+        {verifiedSteps.length > 0 && (
+          <ol className="rf-timeline" aria-label="Verified step-free route timeline" style={{ marginBlockEnd: "0.55rem" }}>
+            {verifiedSteps.map((step, idx) => (
+              <li key={`${step.from_label}-${idx}`} className="rf-timeline-step">
+                <span className="rf-timeline-dot rf-timeline-dot--safe" aria-hidden="true" />
+                <div style={{ fontSize: "0.86rem" }}>
+                  <strong>{step.from_label}</strong> &rarr; <strong>{step.to_label}</strong>
+                  {typeof step.walk_minutes === "number" ? ` (${step.walk_minutes} min)` : ""}
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+        {advisory.crowding_summary ? (
+          <p className="rf-muted" style={{ margin: 0, fontSize: "0.84rem" }}>
+            {advisory.crowding_summary}
+          </p>
+        ) : areaCrowdList.length > 0 ? (
+          <div className="rf-row" style={{ gap: "0.45rem", flexWrap: "wrap" }}>
+            {areaCrowdList.map((pf, idx) => (
+              <span key={`${pf.area_label ?? "area"}-${idx}`} className="rf-pill rf-pill--neutral">
+                {pf.area_label ? `${pf.area_label}: ` : ""}
+                {pf.crowding_label || humanizePassengerPressure(pf.pressure_band)}
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
 }
 
 export function PassengerMobilePage({
   scenario,
-  awsConfigured,
   isPolling,
-  errorMessage,
+  passengerError = null,
+  isPreview = false,
+  apiClient,
+  passengerAuthClient,
+  passengerSession = null,
+  onPassengerSessionChange,
+  passengerAdvisoryOverride = null,
 }: PassengerMobilePageProps) {
+  const [journeyCodeInput, setJourneyCodeInput] = useState("");
+  const [stepFreePref, setStepFreePref] = useState(true);
+  const [avoidCrowdsPref, setAvoidCrowdsPref] = useState(true);
+  const [joinedJourneys, setJoinedJourneys] = useState<PassengerJourneySummary[]>([]);
+  const [journeyError, setJourneyError] = useState<TranslatedApiError | null>(null);
+  const [journeyBusy, setJourneyBusy] = useState(false);
+  const [passengerSection, setPassengerSection] = useState<"journeys" | "history" | "help">("journeys");
+
+  const loadPassengerJourneys = useCallback(async () => {
+    if (!apiClient || !passengerSession?.idToken) return;
+    const res = await apiClient.listPassengerJourneys(passengerSession.idToken);
+    setJoinedJourneys((prev) => {
+      const prevById = new Map(prev.map((p) => [p.run_id, p]));
+      return (res.journeys ?? []).map((incoming) => {
+        const existing = prevById.get(incoming.run_id);
+        if (
+          existing &&
+          typeof existing.state_version === "number" &&
+          typeof incoming.state_version === "number" &&
+          incoming.state_version < existing.state_version
+        ) {
+          return existing;
+        }
+        return incoming;
+      });
+    });
+  }, [apiClient, passengerSession?.idToken]);
+
+  useEffect(() => {
+    if (!isPreview && passengerSession?.hasPassengerRole && apiClient?.isConfigured()) {
+      void loadPassengerJourneys().catch((err) => setJourneyError(translateApiError(err)));
+    } else if (!passengerSession) {
+      setJoinedJourneys([]);
+    }
+  }, [isPreview, passengerSession, apiClient, loadPassengerJourneys]);
+
+  const hasRunningJoinedRun = joinedJourneys.some((j) => j.state === "RUNNING");
+  useEffect(() => {
+    if (!hasRunningJoinedRun || !apiClient?.isConfigured() || !passengerSession?.idToken) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void loadPassengerJourneys().catch(() => undefined);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [hasRunningJoinedRun, apiClient, passengerSession?.idToken, loadPassengerJourneys]);
+
+  async function handleJoinRun(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!apiClient || !passengerSession?.idToken || !journeyCodeInput.trim()) return;
+    setJourneyError(null);
+    setJourneyBusy(true);
+    try {
+      const joined = await apiClient.joinPassengerJourney(
+        {
+          journey_access_code: journeyCodeInput.trim(),
+          step_free_required: stepFreePref,
+          avoid_crowded_zones: avoidCrowdsPref,
+        },
+        passengerSession.idToken
+      );
+      setJourneyCodeInput("");
+      setJoinedJourneys((prev) => {
+        const rest = prev.filter((item) => item.run_id !== joined.journey.run_id);
+        return [joined.journey, ...rest];
+      });
+    } catch (err) {
+      setJourneyError(translateApiError(err));
+    } finally {
+      setJourneyBusy(false);
+    }
+  }
   const bundle = scenario?.bundle ?? null;
-  const fogcast = bundle?.engines.fogcast.result;
-  const fogbridge = bundle?.engines.fogbridge.result;
-  const journeyguard = bundle?.engines.journeyguard.result;
-  const alertGate = bundle?.engines.alert_gate.result;
+  const fogcastEngine = bundle?.engines.fogcast;
+  const fogbridgeEngine = bundle?.engines.fogbridge;
+  const journeyguardEngine = bundle?.engines.journeyguard;
+  const alertGateEngine = bundle?.engines.alert_gate;
+
+  const fogcast = fogcastEngine?.result;
+  const fogbridge = fogbridgeEngine?.result;
+  const journeyguard = journeyguardEngine?.result;
+  const alertGate = alertGateEngine?.result;
+
+  const overallFreshness =
+    alertGate?.overall_freshness_status ?? scenario?.provenance.freshness_status ?? "UNKNOWN";
+  const isStaleOrSuppressed =
+    overallFreshness === "STALE" ||
+    alertGate?.decision === "SUPPRESS" ||
+    fogcastEngine?.freshness_status === "STALE";
+  const isScheduleSufficientlyFresh =
+    !isStaleOrSuppressed &&
+    fogcastEngine?.freshness_status === "FRESH" &&
+    fogcastEngine?.status === "OK";
+  const canShowConnectionEstimate =
+    !isStaleOrSuppressed &&
+    Boolean(alertGate?.connection_notice.included) &&
+    fogbridgeEngine?.freshness_status === "FRESH" &&
+    Boolean(fogbridge);
+
+  const hasVerifiedRoute =
+    !isStaleOrSuppressed &&
+    Boolean(alertGate?.route_guidance.included) &&
+    (alertGate?.route_guidance.steps.length ?? 0) > 0;
+
+  const isInProgress =
+    scenario !== null &&
+    (scenario.state === "ACCEPTED" ||
+      scenario.state === "PROCESSING" ||
+      scenario.state === "RETRY_PENDING");
+
+  const nextSteps: string[] = [];
+  if (isStaleOrSuppressed) {
+    nextSteps.push(
+      "Check physical station departure boards for confirmed train timings before heading to a platform."
+    );
+    nextSteps.push("Speak with station customer staff if you need onward travel options.");
+  } else if (scenario?.state === "COMPLETE" && alertGate) {
+    if (!canShowConnectionEstimate || fogbridge?.risk_band === "AT_RISK") {
+      nextSteps.push(
+        "Confirm your connecting train departure and onward options with station staff before boarding."
+      );
+    } else if (fogbridge?.risk_band === "TIGHT") {
+      nextSteps.push("Proceed directly toward your connecting platform after checking display screens.");
+    }
+    if (!hasVerifiedRoute && journeyguard?.step_free_required) {
+      nextSteps.push(
+        "Do not assume lift access is active. Ask staff at the Main Concourse Help Point for step-free assistance."
+      );
+    } else if (hasVerifiedRoute) {
+      nextSteps.push("Follow the verified step-free path shown below and allow extra time during fog.");
+    }
+    if (alertGate.crowd_advisory.included === false || overallFreshness === "UNKNOWN") {
+      nextSteps.push(
+        "Some waiting-area capacity or timing data is unavailable; watch local platform guidance."
+      );
+    }
+  }
+  if (nextSteps.length === 0 && scenario?.state === "COMPLETE") {
+    nextSteps.push("Check platform indicators at the station prior to departure.");
+  }
 
   return (
     <div className="rf-mobile-frame rf-stack" aria-label="Passenger Mobile Advisory Experience">
-      <div className="rf-alert rf-alert--warning">
-        <strong>Simulated Prototype Advisory:</strong> Not connected to official NTES or CRIS live
-        railway feeds. Never displays live train positions or official dispatch directives.
+      <div className="rf-passenger-disclosure">
+        Synthetic demonstration corridor · Simulated schedules and station statuses (not live
+        railway feeds).
       </div>
 
-      {errorMessage && (
+      {!isPreview && passengerError && (
         <div className="rf-alert rf-alert--critical" role="alert">
-          {errorMessage}
+          <strong>{passengerError.title}:</strong> {passengerError.passengerMessage}
         </div>
       )}
 
-      {!scenario && (
-        <section className="rf-card">
-          <h2 style={{ fontSize: "1.05rem" }}>No Active Journey Scenario</h2>
-          <p className="rf-muted" style={{ margin: 0 }}>
-            Run a disruption scenario in <strong>Split Live Demo</strong> or{" "}
-            <strong>Scenario Lab</strong> to view predicted passenger arrival windows, connection
-            buffer calculations, accessible routing eligibility, and provenance transparency here.
+      {!isPreview && passengerAuthClient && onPassengerSessionChange && (
+        <PassengerAuthCard
+          authClient={passengerAuthClient}
+          session={passengerSession}
+          onSessionChange={onPassengerSessionChange}
+        />
+      )}
+
+      {!isPreview && passengerSession?.hasPassengerRole && apiClient && (
+        <section className="rf-card" aria-label="My Isolated Passenger Journeys">
+          <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.55rem" }}>
+            <h2 className="rf-card-title" style={{ margin: 0 }}>
+              My Corridor Journeys
+            </h2>
+            <button
+              type="button"
+              className="rf-btn"
+              disabled={journeyBusy || !apiClient.isConfigured()}
+              onClick={() => void loadPassengerJourneys().catch((err) => setJourneyError(translateApiError(err)))}
+            >
+              Refresh Journeys
+            </button>
+          </div>
+
+          <div className="rf-subnav" role="tablist" aria-label="Passenger portal sections" style={{ marginBlockEnd: "0.75rem" }}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={passengerSection === "journeys"}
+              className={`rf-btn ${passengerSection === "journeys" ? "rf-btn--active" : ""}`}
+              onClick={() => setPassengerSection("journeys")}
+            >
+              My Journeys
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={passengerSection === "history"}
+              className={`rf-btn ${passengerSection === "history" ? "rf-btn--active" : ""}`}
+              onClick={() => setPassengerSection("history")}
+            >
+              Journey History
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={passengerSection === "help"}
+              className={`rf-btn ${passengerSection === "help" ? "rf-btn--active" : ""}`}
+              onClick={() => setPassengerSection("help")}
+            >
+              Help &amp; Preferences
+            </button>
+          </div>
+
+          {journeyError && (
+            <div className="rf-alert rf-alert--warning" role="alert" style={{ marginBlockEnd: "0.65rem" }}>
+              <strong>{journeyError.title}:</strong> {journeyError.passengerMessage}
+            </div>
+          )}
+
+          <form onSubmit={(e) => void handleJoinRun(e)} className="rf-stack" style={{ gap: "0.55rem", marginBlockEnd: "0.85rem" }}>
+            <div className="rf-form-group">
+              <label htmlFor="rf-pax-join-code">Optional Journey Access Code (Attach Run)</label>
+              <div className="rf-row">
+                <input
+                  id="rf-pax-join-code"
+                  type="text"
+                  placeholder="RF3-XXXX-XXXX-XXXX"
+                  className="rf-input rf-mono"
+                  style={{ flex: "1 1 190px" }}
+                  value={journeyCodeInput}
+                  onChange={(e) => setJourneyCodeInput(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="rf-btn rf-btn--primary"
+                  disabled={journeyBusy || !apiClient.isConfigured() || !journeyCodeInput.trim()}
+                >
+                  {journeyBusy ? "Joining..." : "Attach Journey"}
+                </button>
+              </div>
+            </div>
+            <div className="rf-row" style={{ gap: "1rem" }}>
+              <label className="rf-row" style={{ gap: "0.35rem", fontSize: "0.85rem" }}>
+                <input
+                  type="checkbox"
+                  checked={stepFreePref}
+                  onChange={(e) => setStepFreePref(e.target.checked)}
+                />
+                Require Step-Free Station Access
+              </label>
+              <label className="rf-row" style={{ gap: "0.35rem", fontSize: "0.85rem" }}>
+                <input
+                  type="checkbox"
+                  checked={avoidCrowdsPref}
+                  onChange={(e) => setAvoidCrowdsPref(e.target.checked)}
+                />
+                Prefer Less Crowded Paths
+              </label>
+            </div>
+          </form>
+
+          {passengerSection === "journeys" && (
+            <>
+              {joinedJourneys.length === 0 ? (
+                <div className="rf-empty-state">
+                  <p className="rf-muted" style={{ margin: 0, fontSize: "0.88rem" }}>
+                    No attached corridor journeys yet. Enter a Journey Access Code shared by station
+                    support above to follow updates isolated to your account.
+                  </p>
+                </div>
+              ) : (
+                <div className="rf-stack" style={{ gap: "0.85rem" }}>
+                  {joinedJourneys.map((j) =>
+                    j.passenger_advisory ? (
+                      <SafeCorridorAdvisoryCard
+                        key={j.run_id}
+                        advisory={j.passenger_advisory}
+                        corridorLabel={j.corridor_label ?? j.corridor_id}
+                        stepFreeRequired={j.step_free_required}
+                        avoidCrowdedZones={j.avoid_crowded_zones}
+                      />
+                    ) : (
+                      <div key={j.run_id} className="rf-card rf-state-card rf-state-card--pending">
+                        <strong>{formatPassengerCorridorLabel(j.corridor_label ?? j.corridor_id)} Update Pending</strong>
+                        <p className="rf-muted" style={{ margin: "0.25rem 0 0", fontSize: "0.86rem" }}>
+                          Preparing verified corridor timing and accessibility details. Updates will
+                          appear here shortly.
+                        </p>
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
+          {passengerSection === "history" && (
+            <div className="rf-stack" style={{ gap: "0.55rem" }}>
+              {joinedJourneys.filter((j) => j.state === "COMPLETED" || j.state === "ABORTED").length === 0 ? (
+                <div className="rf-empty-state">
+                  <p className="rf-muted" style={{ margin: 0, fontSize: "0.88rem" }}>
+                    No completed past journeys recorded yet.
+                  </p>
+                </div>
+              ) : (
+                <ul className="rf-clean-list">
+                  {joinedJourneys
+                    .filter((j) => j.state === "COMPLETED" || j.state === "ABORTED")
+                    .map((j) => (
+                      <li key={j.run_id} className="rf-list-row">
+                        <div>
+                          <strong>{formatPassengerCorridorLabel(j.corridor_label ?? j.corridor_id)}</strong>
+                          <div className="rf-muted" style={{ fontSize: "0.8rem" }}>
+                            Updated {formatPassengerTimeIst(j.updated_at)}
+                          </div>
+                        </div>
+                        <span className="rf-pill rf-pill--neutral">{j.state}</span>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {passengerSection === "help" && (
+            <div className="rf-stack" style={{ gap: "0.65rem" }}>
+              <div className="rf-card rf-card--compact">
+                <strong>Station Accessibility Support:</strong> If step-free lift availability is
+                marked unconfirmed or unavailable, please speak with staff at the Main Concourse Help
+                Point before proceeding to platforms.
+              </div>
+              <div className="rf-card rf-card--compact">
+                <strong>Saved Travel Preferences:</strong>{" "}
+                {stepFreePref ? "Step-free routing required" : "Standard routing"} ·{" "}
+                {avoidCrowdsPref ? "Less-crowded paths preferred" : "Standard concourse routing"}.
+                Adjust checkboxes above when attaching or refreshing a journey.
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {passengerAdvisoryOverride && !scenario && (
+        <SafeCorridorAdvisoryCard advisory={passengerAdvisoryOverride} />
+      )}
+
+      {!scenario && !passengerAdvisoryOverride && joinedJourneys.length === 0 && (
+        <section className="rf-card rf-state-card rf-state-card--neutral">
+          <h2 className="rf-card-title">Your Journey Status</h2>
+          <p className="rf-muted" style={{ margin: 0, fontSize: "0.92rem" }}>
+            {isPreview
+              ? "No active journey advisory is open in this preview. Submit a scenario in the adjacent operator workspace to preview passenger guidance."
+              : "No journey advisory is attached to your account yet. Sign in above and enter your Journey Access Code shared by station support to view personal corridor updates."}
           </p>
         </section>
       )}
 
-      {scenario && (
+      {scenario && isInProgress && (
+        <section
+          className="rf-card rf-state-card rf-state-card--pending"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.4rem" }}>
+            <h2 className="rf-card-title" style={{ margin: 0 }}>
+              Checking Journey Updates
+            </h2>
+            <span className="rf-pill rf-pill--cyan">Updating</span>
+          </div>
+          <p style={{ margin: 0, fontSize: "0.92rem" }}>
+            {isPolling
+              ? "Reviewing corridor delays, transfer times, and accessible station paths. Your summary will appear here as soon as checks finish."
+              : "Corridor updates are still being prepared. Refresh shortly or check station screens."}
+          </p>
+        </section>
+      )}
+
+      {scenario && scenario.state === "FAILED" && (
+        <section className="rf-card rf-state-card rf-state-card--critical" role="alert">
+          <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.4rem" }}>
+            <h2 className="rf-card-title" style={{ margin: 0 }}>
+              Live Updates Temporarily Unavailable
+            </h2>
+            <span className="rf-pill rf-pill--critical">Unavailable</span>
+          </div>
+          <p style={{ margin: 0, fontSize: "0.92rem" }}>
+            Automated journey guidance could not be completed for this corridor right now. Follow
+            station announcements and speak with station staff for assistance.
+          </p>
+        </section>
+      )}
+
+      {scenario && scenario.state === "COMPLETE" && alertGate && (
         <>
-          <section className="rf-card" aria-label="Journey Status Summary">
-            <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.5rem" }}>
-              <h2 style={{ fontSize: "1.05rem", margin: 0 }}>Journey Summary</h2>
-              <StatusBadge tone={toneForStatus(scenario.state)} label={scenario.state} />
+          {/* 1. Primary Journey Status */}
+          <section
+            className={`rf-card rf-state-card ${
+              isStaleOrSuppressed
+                ? "rf-state-card--critical"
+                : alertGate.decision === "PASSENGER_INFO" && overallFreshness === "FRESH"
+                  ? "rf-state-card--safe"
+                  : "rf-state-card--warning"
+            }`}
+            aria-label="Journey Status"
+          >
+            <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.45rem" }}>
+              <h2 className="rf-card-title" style={{ margin: 0 }}>
+                Journey Status
+              </h2>
+              <span
+                className={`rf-pill ${
+                  isStaleOrSuppressed
+                    ? "rf-pill--critical"
+                    : alertGate.decision === "PASSENGER_INFO" && overallFreshness === "FRESH"
+                      ? "rf-pill--safe"
+                      : "rf-pill--warning"
+                }`}
+              >
+                {isStaleOrSuppressed
+                  ? "Guidance Withheld"
+                  : alertGate.decision === "PASSENGER_INFO" && overallFreshness === "FRESH"
+                    ? "Advisory Ready"
+                    : "Confirm at Station"}
+              </span>
             </div>
-            <div className="rf-muted" style={{ fontSize: "0.85rem" }}>
-              Scenario: <span className="rf-mono">{scenario.scenario_id}</span>
-              {scenario.corridor_id ? ` | Corridor: ${scenario.corridor_id}` : ""}
-            </div>
-            {isPolling && (
-              <p className="rf-muted" role="status" aria-live="polite" style={{ marginBlockEnd: 0 }}>
-                Polling AWS DynamoDB for Worker Lambda results...
+
+            {isStaleOrSuppressed ? (
+              <p style={{ margin: 0, fontSize: "0.92rem" }}>
+                <strong>Outdated timetable data:</strong> Corridor timing sources have expired or
+                conflict. Predicted arrival windows, transfer margins, and automated route prompts are
+                withheld so you are not shown unreliable information.
+              </p>
+            ) : overallFreshness === "UNKNOWN" || alertGate.decision === "REVIEW_REQUIRED" || alertGate.decision === "UNKNOWN" ? (
+              <p style={{ margin: 0, fontSize: "0.92rem" }}>
+                <strong>Partial information available:</strong> Some station facility or timing data
+                could not be confirmed. Only verified details are shown below; confirm onward steps
+                with station staff.
+              </p>
+            ) : (
+              <p style={{ margin: 0, fontSize: "0.92rem" }}>
+                <strong>Corridor weather advisory active:</strong> Review your connection window and
+                verified station path below before proceeding.
               </p>
             )}
           </section>
 
-          {scenario.state === "FAILED" && (
-            <div className="rf-alert rf-alert--critical" role="alert">
-              <strong>Scenario Processing Failed:</strong>{" "}
-              {scenario.failure_reason_code ?? "UNSPECIFIED_ERROR"}. Passenger recommendations are
-              withheld until operator recovery completes.
-            </div>
-          )}
-
-          {alertGate && (
-            <section className="rf-card" aria-label="Passenger Information Notice">
-              <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.5rem" }}>
-                <h3 style={{ margin: 0, fontSize: "1rem" }}>Alert Gate Decision</h3>
-                <StatusBadge tone={toneForStatus(alertGate.decision)} label={alertGate.decision} />
-              </div>
-
-              {alertGate.decision === "SUPPRESS" && (
-                <div className="rf-alert rf-alert--critical" role="alert">
-                  <strong>Advisory Withheld (SUPPRESS):</strong> Data is{" "}
-                  <code>{alertGate.overall_freshness_status}</code> or conflicted; passenger
-                  guidance is suppressed rather than issuing outdated estimates.
-                </div>
-              )}
-
-              {alertGate.decision === "REVIEW_REQUIRED" && (
-                <div className="rf-alert rf-alert--warning" role="status">
-                  <strong>Station Support Verification Required:</strong> Incomplete freshness or
-                  unverified accessibility path requires station team verification before dispatch.
-                </div>
-              )}
-
-              <p style={{ marginBlock: "0.5rem" }}>{bundle?.engines.alert_gate.explanation}</p>
-              <div className="rf-row">
-                <StatusBadge
-                  tone={alertGate.notification_eligible ? "safe" : "warning"}
-                  label={
-                    alertGate.notification_eligible
-                      ? "PASSENGER NOTICE ELIGIBLE"
-                      : "NOTICE NOT ELIGIBLE"
-                  }
-                />
-                <StatusBadge tone="neutral" label={alertGate.dispatch_status} />
-              </div>
-            </section>
-          )}
-
-          {fogbridge && (
-            <section className="rf-card" aria-label="Transfer Connection Risk">
-              <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.5rem" }}>
-                <h3 style={{ margin: 0, fontSize: "1rem" }}>Connection Buffer</h3>
-                <StatusBadge tone={toneForStatus(fogbridge.risk_band)} label={fogbridge.risk_band} />
-              </div>
-              <p className="rf-mono" style={{ marginBlockStart: 0, fontSize: "0.84rem" }}>
-                {fogbridge.from_service_id} &rarr; {fogbridge.to_service_id} @{" "}
-                {fogbridge.transfer_station_id}
-              </p>
-              <div className="rf-stack" style={{ gap: "0.3rem", fontSize: "0.88rem" }}>
-                <div>
-                  Predicted Arrival:{" "}
-                  <strong>{formatUtcToIstLabel(fogbridge.predicted_arrival_utc)}</strong>
-                </div>
-                <div>
-                  Connecting Departure:{" "}
-                  <strong>{formatUtcToIstLabel(fogbridge.connecting_departure_utc)}</strong>
-                </div>
-                <div>
-                  Remaining Transfer / Buffer:{" "}
-                  <span className="rf-mono">
-                    {String(fogbridge.remaining_transfer_minutes)}m / buffer{" "}
-                    {String(fogbridge.buffer_after_minimum)}m
-                  </span>
-                </div>
-              </div>
-              <p className="rf-muted" style={{ marginBlockEnd: 0, fontSize: "0.78rem" }}>
-                {fogbridge.threshold_disclaimer}
-              </p>
-            </section>
-          )}
-
-          {fogcast && (
-            <section className="rf-card" aria-label="Affected Service Arrival Windows">
-              <h3 style={{ fontSize: "1rem", marginBlockEnd: "0.5rem" }}>
-                Predicted vs Baseline Arrival Windows
-              </h3>
-              <ul style={{ margin: 0, paddingInlineStart: "1.1rem" }}>
-                {fogcast.leg_estimates.slice(0, 4).map((leg) => (
-                  <li key={`${leg.service_id}-${leg.leg_index}`} style={{ marginBlockEnd: "0.45rem" }}>
-                    <div className="rf-mono" style={{ fontSize: "0.8rem" }}>
-                      {leg.service_id} ({leg.from_station_id} &rarr; {leg.to_station_id})
+          {/* 2. Transfer Connection Assessment */}
+          <section className="rf-card" aria-label="Transfer Connection Assessment">
+            <h3 className="rf-card-subtitle">Transfer Connection</h3>
+            {canShowConnectionEstimate && fogbridge ? (
+              (() => {
+                const copy = getPassengerConnectionCopy(fogbridge);
+                return (
+                  <div className="rf-stack" style={{ gap: "0.5rem" }}>
+                    <div className="rf-row" style={{ justifyContent: "space-between" }}>
+                      <strong>{copy.headline}</strong>
+                      <span className={`rf-pill rf-pill--${copy.tone}`}>
+                        {fogbridge.risk_band === "SAFE"
+                          ? "Safe Margin"
+                          : fogbridge.risk_band === "TIGHT"
+                            ? "Tight"
+                            : fogbridge.risk_band === "AT_RISK"
+                              ? "At Risk"
+                              : "Unavailable"}
+                      </span>
                     </div>
-                    <div style={{ fontSize: "0.84rem" }}>
-                      Baseline: {formatUtcToIstLabel(leg.scheduled_arrival_utc)}
+                    <p className="rf-muted" style={{ margin: 0, fontSize: "0.88rem" }}>
+                      {copy.guidance}
+                    </p>
+                    <dl className="rf-kv-list">
+                      <div>
+                        <dt>Estimated Arrival</dt>
+                        <dd>{formatPassengerTimeIst(fogbridge.predicted_arrival_utc)}</dd>
+                      </div>
+                      <div>
+                        <dt>Onward Departure</dt>
+                        <dd>{formatPassengerTimeIst(fogbridge.connecting_departure_utc)}</dd>
+                      </div>
+                      <div>
+                        <dt>Transfer Window</dt>
+                        <dd>{formatMinutesText(fogbridge.remaining_transfer_minutes)}</dd>
+                      </div>
+                      <div>
+                        <dt>Minimum Recommended</dt>
+                        <dd>{formatMinutesText(fogbridge.minimum_transfer_minutes)}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                );
+              })()
+            ) : (
+              <div className="rf-alert rf-alert--warning" role="status">
+                <strong>Connection timing unconfirmed:</strong>{" "}
+                {isStaleOrSuppressed
+                  ? "Timing estimates are unavailable due to outdated timetable sources."
+                  : "Onward transfer buffer cannot be confirmed with unverified corridor telemetry. Check station boards for live departure updates."}
+              </div>
+            )}
+          </section>
+
+          {/* 3. Train Delay Summary (Only when sufficiently fresh & not withheld) */}
+          <section className="rf-card" aria-label="Delay Information">
+            <h3 className="rf-card-subtitle">Expected Service Delays</h3>
+            {isScheduleSufficientlyFresh && fogcast && fogcast.leg_estimates.length > 0 ? (
+              <ul className="rf-clean-list">
+                {fogcast.leg_estimates.slice(0, 3).map((leg) => (
+                  <li key={`${leg.service_id}-${leg.leg_index}`} className="rf-list-row">
+                    <div>
+                      <strong>
+                        {humanizeServiceLabel(leg.service_id)}:{" "}
+                        {humanizeStationLabel(leg.from_station_id)} &rarr;{" "}
+                        {humanizeStationLabel(leg.to_station_id)}
+                      </strong>
+                      <div className="rf-muted" style={{ fontSize: "0.84rem" }}>
+                        Estimated arrival: <strong>{formatPassengerTimeIst(leg.predicted_arrival_utc)}</strong>{" "}
+                        (Scheduled {formatPassengerTimeIst(leg.scheduled_arrival_utc)})
+                      </div>
                     </div>
-                    <div style={{ fontSize: "0.84rem" }}>
-                      Predicted: <strong>{formatUtcToIstLabel(leg.predicted_arrival_utc)}</strong>{" "}
-                      (+{String(leg.estimated_delay_minutes)} min)
-                    </div>
+                    <span className="rf-pill rf-pill--warning">
+                      {formatDelaySummaryForPassenger(leg.estimated_delay_minutes)}
+                    </span>
                   </li>
                 ))}
               </ul>
-            </section>
-          )}
+            ) : (
+              <p className="rf-muted" style={{ margin: 0, fontSize: "0.9rem" }}>
+                Confirmed delay and arrival estimates are currently unavailable because schedule data
+                is outdated or not yet verified. Follow official station announcements.
+              </p>
+            )}
+          </section>
 
-          {journeyguard && alertGate && (
-            <section className="rf-card" aria-label="Accessible Station Routing">
-              <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.5rem" }}>
-                <h3 style={{ margin: 0, fontSize: "1rem" }}>Station Accessibility Route</h3>
-                <StatusBadge
-                  tone={toneForStatus(journeyguard.route_status)}
-                  label={journeyguard.route_status}
-                />
-              </div>
-              {alertGate.route_guidance.included && alertGate.route_guidance.steps.length > 0 ? (
-                <ol style={{ margin: 0, paddingInlineStart: "1.2rem" }}>
-                  {alertGate.route_guidance.steps.map((step) => (
-                    <li key={step.edge_id} style={{ fontSize: "0.86rem", marginBlockEnd: "0.3rem" }}>
-                      {step.from_node} &rarr; {step.to_node} ({step.walk_minutes} min, zone{" "}
-                      {step.target_zone_id}: {step.target_pressure_band})
+          {/* 4. Verified Accessibility & Station Wayfinding */}
+          <section className="rf-card" aria-label="Verified Station Accessibility">
+            <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.45rem" }}>
+              <h3 className="rf-card-subtitle" style={{ margin: 0 }}>
+                Station Accessibility &amp; Path
+              </h3>
+              <span className={`rf-pill ${hasVerifiedRoute ? "rf-pill--safe" : "rf-pill--warning"}`}>
+                {hasVerifiedRoute ? "Verified Route" : "Unverified Access"}
+              </span>
+            </div>
+
+            {hasVerifiedRoute ? (
+              <div className="rf-stack" style={{ gap: "0.45rem" }}>
+                <p style={{ margin: 0, fontSize: "0.9rem" }}>
+                  Verified{" "}
+                  {alertGate.route_guidance.step_free_required ? "step-free" : "station"} route from{" "}
+                  <strong>{humanizeNodeLabel(journeyguard?.origin_node_id)}</strong> to{" "}
+                  <strong>{humanizeNodeLabel(journeyguard?.destination_node_id)}</strong>
+                  {typeof journeyguard?.total_walk_minutes === "number" &&
+                  Number.isFinite(journeyguard.total_walk_minutes)
+                    ? ` (approx. ${journeyguard.total_walk_minutes} min walk)`
+                    : ""}
+                  :
+                </p>
+                <ol className="rf-step-list">
+                  {alertGate.route_guidance.steps.map((step, index) => (
+                    <li key={`${step.edge_id}-${index}`}>
+                      <span>
+                        {humanizeNodeLabel(step.from_node)} &rarr; {humanizeNodeLabel(step.to_node)}
+                      </span>
+                      <span className="rf-muted" style={{ fontSize: "0.84rem" }}>
+                        {" "}
+                        ({formatMinutesText(step.walk_minutes, { fallback: "short walk" })} ·{" "}
+                        {humanizePassengerPressure(step.target_pressure_band)})
+                      </span>
                     </li>
                   ))}
                 </ol>
-              ) : (
-                <div className="rf-alert rf-alert--warning">
-                  <strong>No Verified Route Published:</strong> {alertGate.route_guidance.note}
-                </div>
-              )}
-            </section>
-          )}
+              </div>
+            ) : (
+              <div className="rf-alert rf-alert--warning">
+                <strong>No verified step-free route available:</strong> Lift or facility
+                availability along this station path is currently unknown or unavailable. No
+                alternative stairs route is suggested when step-free access is required — please check
+                with station assistance staff at an attended help point.
+              </div>
+            )}
 
-          {alertGate?.crowd_advisory.included && (
-            <section className="rf-card" aria-label="Station Zone Crowd Context">
-              <h3 style={{ fontSize: "1rem", marginBlockEnd: "0.35rem" }}>Crowd Advisory</h3>
-              <p style={{ margin: 0, fontSize: "0.86rem" }}>{alertGate.crowd_advisory.summary}</p>
-            </section>
-          )}
+            {alertGate.crowd_advisory.included && !isStaleOrSuppressed && overallFreshness === "FRESH" ? (
+              <p className="rf-muted" style={{ marginBlockEnd: 0, marginBlockStart: "0.6rem", fontSize: "0.85rem" }}>
+                Station crowding note: {alertGate.crowd_advisory.summary}
+              </p>
+            ) : (
+              <p className="rf-muted" style={{ marginBlockEnd: 0, marginBlockStart: "0.6rem", fontSize: "0.85rem" }}>
+                Crowding estimates for one or more station areas are currently unavailable.
+              </p>
+            )}
+          </section>
 
-          <ProvenanceBanner
-            provenance={scenario.provenance}
-            awsConnected={awsConfigured}
-            title="Passenger Provenance & Freshness"
-          />
+          {/* 5. Understandable Next Steps */}
+          <section className="rf-card rf-state-card rf-state-card--neutral" aria-label="Recommended Next Steps">
+            <h3 className="rf-card-subtitle">What To Do Next</h3>
+            <ul className="rf-bullet-list">
+              {nextSteps.map((item, index) => (
+                <li key={index}>{item}</li>
+              ))}
+            </ul>
+          </section>
         </>
       )}
     </div>

@@ -19,6 +19,7 @@ from railfrost.domain.constants import (  # noqa: E402
     EngineStatus,
     FreshnessStatus,
     PressureBand,
+    SIMULATION_DATASET_VERSION,
     TransferRiskBand,
     UNKNOWN_VALUE,
 )
@@ -38,6 +39,7 @@ def _make_engine_res(
     freshness: FreshnessStatus = FreshnessStatus.FRESH,
     result: dict | None = None,
     input_hash: str | None = None,
+    dataset_version: str | None = None,
 ) -> EngineResult:
     return EngineResult.build(
         engine_name=name,
@@ -45,6 +47,7 @@ def _make_engine_res(
         result=result or {},
         explanation=f"{name.value} test stub output.",
         generated_at="2026-12-17T03:06:00Z",
+        dataset_version=dataset_version or ctx.dataset_version,
         input_hash=input_hash or ctx.input_hash,
         freshness_status=freshness,
         limitations=["Test fixture limitation."],
@@ -55,7 +58,12 @@ def _make_engine_res(
 
 
 class AlertGateTests(unittest.TestCase):
-    def _fresh_ctx(self, *, step_free_required: bool = True) -> ScenarioContext:
+    def _fresh_ctx(
+        self,
+        *,
+        step_free_required: bool = True,
+        dataset_version: str | None = None,
+    ) -> ScenarioContext:
         base = build_sample_scenario_context(
             seed_delay_minutes=10.0,
             step_free_required=step_free_required,
@@ -75,6 +83,7 @@ class AlertGateTests(unittest.TestCase):
             ),
             zone_baseline_data=base.zone_baseline_data,
             capacity_metadata=base.capacity_metadata,
+            dataset_version=dataset_version or base.dataset_version,
         )
 
     def test_priority_1_upstream_errors_and_contradictions_suppress(self) -> None:
@@ -360,6 +369,66 @@ class AlertGateTests(unittest.TestCase):
         self.assertTrue(res_p6_no_route.result["crowd_advisory"]["included"])
         self.assertEqual(res_p6_no_route.result["dispatch_status"], DISPATCH_STATUS_POLICY_ONLY)
         self.assertFalse(res_p6_no_route.result["delivered"])
+
+    def test_priority_1_dataset_version_mismatch_suppresses_while_consistent_v2_passes(self) -> None:
+        v2_ctx = self._fresh_ctx(dataset_version=SIMULATION_DATASET_VERSION)
+        fc_v1 = _make_engine_res(
+            v2_ctx,
+            EngineName.FOGCAST,
+            dataset_version="demo-corridor-v1",
+            result={"leg_estimates": [{"estimated_delay_minutes": 10.0}]},
+        )
+        fb_v1 = _make_engine_res(
+            v2_ctx,
+            EngineName.FOGBRIDGE,
+            dataset_version="demo-corridor-v1",
+            result={"risk_band": "SAFE", "remaining_transfer_minutes": 35.0, "buffer_after_minimum": 20.0},
+        )
+        pf_v2 = _make_engine_res(
+            v2_ctx,
+            EngineName.PLATFORMFLOW,
+            result={"zone_estimates": [{"station_id": "DEMO-STN-03", "zone_id": "ZONE-PF-1", "pressure_band": "NORMAL"}]},
+        )
+        jg_v2 = _make_engine_res(
+            v2_ctx,
+            EngineName.JOURNEYGUARD,
+            result={"route_status": "ROUTE_FOUND", "steps": [{"edge_id": "E1", "step_free": True, "availability_status": "AVAILABLE"}]},
+        )
+
+        suppressed = evaluate_alert_gate(
+            v2_ctx,
+            fogcast_result=fc_v1,
+            fogbridge_result=fb_v1,
+            platformflow_result=pf_v2,
+            journeyguard_result=jg_v2,
+        )
+        self.assertEqual(suppressed.status, EngineStatus.SUPPRESS)
+        self.assertEqual(suppressed.result["decision"], AlertGateDecision.SUPPRESS.value)
+        self.assertEqual(suppressed.result["priority_evaluated"], 1)
+        self.assertIn("UPSTREAM_ERROR_OR_CONTRADICTION", suppressed.result["reason_codes"])
+        self.assertIn("DATASET_VERSION_MISMATCH:FOGCAST", suppressed.result["reason_codes"])
+        self.assertIn("DATASET_VERSION_MISMATCH:FOGBRIDGE", suppressed.result["reason_codes"])
+
+        fc_v2 = _make_engine_res(
+            v2_ctx,
+            EngineName.FOGCAST,
+            result={"leg_estimates": [{"estimated_delay_minutes": 10.0}]},
+        )
+        fb_v2 = _make_engine_res(
+            v2_ctx,
+            EngineName.FOGBRIDGE,
+            result={"risk_band": "SAFE", "remaining_transfer_minutes": 35.0, "buffer_after_minimum": 20.0},
+        )
+        passed = evaluate_alert_gate(
+            v2_ctx,
+            fogcast_result=fc_v2,
+            fogbridge_result=fb_v2,
+            platformflow_result=pf_v2,
+            journeyguard_result=jg_v2,
+        )
+        self.assertEqual(passed.status, EngineStatus.PASSENGER_INFO)
+        self.assertEqual(passed.provenance.dataset_version, SIMULATION_DATASET_VERSION)
+        self.assertFalse(any(code.startswith("DATASET_VERSION_MISMATCH:") for code in passed.result["reason_codes"]))
 
 
 if __name__ == "__main__":

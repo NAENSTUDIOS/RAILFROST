@@ -99,6 +99,16 @@ def _http_event(
     }
 
 
+def _default_user_claims() -> dict:
+    return {
+        "sub": "op-sub-1",
+        "cognito:username": "railfrost-command-operator",
+        "aud": "operator-command-client",
+        "token_use": "id",
+        "cognito:groups": ["operator"],
+    }
+
+
 class TestCommandApiLambda(unittest.TestCase):
     def setUp(self) -> None:
         self.ddb = InMemoryDynamoDBClient()
@@ -131,9 +141,194 @@ class TestCommandApiLambda(unittest.TestCase):
             id_factory=_seq_id,
         )
 
+    def test_scenario_submission_enforces_designated_operator_client_while_public_gets_succeed(
+        self,
+    ) -> None:
+        # Anonymous POST /v1/scenarios -> 401 UNAUTHORIZED, zero side effects
+        anon_res = lambda_handler(
+            _http_event("POST", "/v1/scenarios", body=_valid_post_body()),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(anon_res["statusCode"], 401)
+        self.assertEqual(json.loads(anon_res["body"])["error"]["code"], "UNAUTHORIZED")
+        self.assertEqual(len(self.ddb.items), 0)
+        self.assertEqual(len(self.eb.published_entries), 0)
+
+        # Missing or malformed sub claim -> 401 UNAUTHORIZED
+        for bad_sub in ({}, {"sub": ""}, {"sub": 12345}, {"cognito:groups": ["operator"]}):
+            bad_sub_res = lambda_handler(
+                _http_event(
+                    "POST",
+                    "/v1/scenarios",
+                    body=_valid_post_body(),
+                    jwt_claims=bad_sub,
+                ),
+                FakeLambdaContext(),
+                runtime=self.runtime,
+            )
+            self.assertEqual(bad_sub_res["statusCode"], 401)
+
+        # Provisioned non-operator Cognito user -> POST /v1/scenarios REJECTED (403 OPERATOR_GROUP_REQUIRED)
+        non_op_res = lambda_handler(
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body=_valid_post_body(),
+                jwt_claims={
+                    "sub": "provisioned-user-1",
+                    "cognito:username": "provisioned-user-1",
+                    "aud": "operator-command-client",
+                    "token_use": "id",
+                    "cognito:groups": [],
+                },
+            ),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(non_op_res["statusCode"], 403)
+        self.assertEqual(
+            json.loads(non_op_res["body"])["error"]["code"], "OPERATOR_GROUP_REQUIRED"
+        )
+        self.assertEqual(len(self.ddb.items), 0)
+        self.assertEqual(len(self.eb.published_entries), 0)
+
+        # Legacy SRP client (OperatorUserPoolClient) rejected even with designated operator + operator group
+        legacy_srp_res = lambda_handler(
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body=_valid_post_body(),
+                jwt_claims={
+                    "sub": "op-sub-1",
+                    "cognito:username": "railfrost-command-operator",
+                    "aud": "legacy-srp-client-id",
+                    "token_use": "id",
+                    "cognito:groups": ["operator"],
+                },
+            ),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(legacy_srp_res["statusCode"], 403)
+        self.assertEqual(
+            json.loads(legacy_srp_res["body"])["error"]["code"], "OPERATOR_CLIENT_REQUIRED"
+        )
+
+        # Wrong username rejected even with OperatorCommandClient + operator group
+        wrong_user_res = lambda_handler(
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body=_valid_post_body(),
+                jwt_claims={
+                    "sub": "op-sub-other",
+                    "cognito:username": "other-operator",
+                    "aud": "operator-command-client",
+                    "token_use": "id",
+                    "cognito:groups": ["operator"],
+                },
+            ),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(wrong_user_res["statusCode"], 403)
+        self.assertEqual(
+            json.loads(wrong_user_res["body"])["error"]["code"], "DESIGNATED_OPERATOR_REQUIRED"
+        )
+
+        # Malformed or missing client/username claims fail closed (403)
+        for bad_claims in (
+            {
+                "sub": "op-sub-1",
+                "cognito:username": "railfrost-command-operator",
+                "cognito:groups": ["operator"],
+            },
+            {
+                "sub": "op-sub-1",
+                "aud": "operator-command-client",
+                "cognito:groups": ["operator"],
+            },
+            {
+                "sub": "op-sub-1",
+                "cognito:username": ["railfrost-command-operator"],
+                "aud": "operator-command-client",
+                "cognito:groups": ["operator"],
+            },
+            {
+                "sub": "op-sub-1",
+                "cognito:username": "railfrost-command-operator",
+                "aud": [],
+                "cognito:groups": ["operator"],
+            },
+            {
+                "sub": "op-sub-1",
+                "cognito:username": "railfrost-command-operator",
+                "aud": "operator-command-client",
+                "cognito:groups": {"operator": True},
+            },
+        ):
+            malformed_res = lambda_handler(
+                _http_event(
+                    "POST",
+                    "/v1/scenarios",
+                    body=_valid_post_body(),
+                    jwt_claims=bad_claims,
+                ),
+                FakeLambdaContext(),
+                runtime=self.runtime,
+            )
+            self.assertEqual(malformed_res["statusCode"], 403)
+
+        # Designated operator with OperatorCommandClient + 'operator' group -> 202 Accepted
+        ok_res = lambda_handler(
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body=_valid_post_body(),
+                jwt_claims=_default_user_claims(),
+            ),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(ok_res["statusCode"], 202)
+        scn_id = json.loads(ok_res["body"])["scenario_id"]
+
+        # Public GET /v1/scenarios/{scenarioId} remains accessible anonymously
+        public_get_scn = lambda_handler(
+            _http_event("GET", f"/v1/scenarios/{scn_id}"),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(public_get_scn["statusCode"], 200)
+        self.assertEqual(json.loads(public_get_scn["body"])["scenario_id"], scn_id)
+
+        # Same non-operator user remains forbidden (403) on operator routes
+        op_ack_denied = lambda_handler(
+            _http_event(
+                "POST",
+                f"/v1/operator/scenarios/{scn_id}/acknowledge",
+                body={"action": "ACKNOWLEDGE", "note": "Should be denied"},
+                jwt_claims={
+                    "sub": "provisioned-user-1",
+                    "cognito:username": "provisioned-user-1",
+                    "aud": "operator-command-client",
+                    "cognito:groups": [],
+                },
+            ),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(op_ack_denied["statusCode"], 403)
+
     def test_valid_scenario_submission_accepts_persists_publishes_and_preserves_provenance(self) -> None:
         res = lambda_handler(
-            _http_event("POST", "/v1/scenarios", body=_valid_post_body()),
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body=_valid_post_body(),
+                jwt_claims=_default_user_claims(),
+            ),
             FakeLambdaContext(),
             runtime=self.runtime,
         )
@@ -156,7 +351,12 @@ class TestCommandApiLambda(unittest.TestCase):
 
     def test_invalid_json_media_type_and_payload_bounds(self) -> None:
         bad_json = lambda_handler(
-            _http_event("POST", "/v1/scenarios", body="{not-json"),
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body="{not-json",
+                jwt_claims=_default_user_claims(),
+            ),
             FakeLambdaContext(),
             runtime=self.runtime,
         )
@@ -169,6 +369,7 @@ class TestCommandApiLambda(unittest.TestCase):
                 "/v1/scenarios",
                 body=_valid_post_body(),
                 headers={"Content-Type": "text/plain"},
+                jwt_claims=_default_user_claims(),
             ),
             FakeLambdaContext(),
             runtime=self.runtime,
@@ -176,7 +377,12 @@ class TestCommandApiLambda(unittest.TestCase):
         self.assertEqual(bad_ct["statusCode"], 415)
 
         too_big = lambda_handler(
-            _http_event("POST", "/v1/scenarios", body=json.dumps({"padding": "a" * 70000})),
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body=json.dumps({"padding": "a" * 70000}),
+                jwt_claims=_default_user_claims(),
+            ),
             FakeLambdaContext(),
             runtime=self.runtime,
         )
@@ -186,14 +392,24 @@ class TestCommandApiLambda(unittest.TestCase):
         missing_disruption = _valid_post_body()
         missing_disruption.pop("disruption")
         res1 = lambda_handler(
-            _http_event("POST", "/v1/scenarios", body=missing_disruption),
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body=missing_disruption,
+                jwt_claims=_default_user_claims(),
+            ),
             FakeLambdaContext(),
             runtime=self.runtime,
         )
         self.assertEqual(res1["statusCode"], 400)
 
         bad_ds = lambda_handler(
-            _http_event("POST", "/v1/scenarios", body=_valid_post_body(dataset_version="other-v9")),
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body=_valid_post_body(dataset_version="other-v9"),
+                jwt_claims=_default_user_claims(),
+            ),
             FakeLambdaContext(),
             runtime=self.runtime,
         )
@@ -215,6 +431,7 @@ class TestCommandApiLambda(unittest.TestCase):
                         "Content-Type": "application/json",
                         "Authorization": "Bearer TOP_SECRET_JWT_TOKEN_XYZ",
                     },
+                    jwt_claims=_default_user_claims(),
                 ),
                 FakeLambdaContext(),
                 runtime=self.runtime,
@@ -228,7 +445,7 @@ class TestCommandApiLambda(unittest.TestCase):
                     "GET",
                     "/v1/operator/overview",
                     headers={"Authorization": "Bearer SECRET_OPERATOR_TOKEN_999"},
-                    jwt_claims={"sub": "user-123", "cognito:groups": ["operator"]},
+                    jwt_claims=_default_user_claims(),
                 ),
                 FakeLambdaContext(),
                 runtime=self.runtime,
@@ -250,7 +467,12 @@ class TestCommandApiLambda(unittest.TestCase):
             "Entries": [{"ErrorCode": "ThrottlingException", "ErrorMessage": "Slow down"}],
         }
         res = lambda_handler(
-            _http_event("POST", "/v1/scenarios", body=_valid_post_body()),
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body=_valid_post_body(),
+                jwt_claims=_default_user_claims(),
+            ),
             FakeLambdaContext(),
             runtime=self.runtime,
         )
@@ -268,7 +490,12 @@ class TestCommandApiLambda(unittest.TestCase):
             "PutItem",
         )
         res = lambda_handler(
-            _http_event("POST", "/v1/scenarios", body=_valid_post_body()),
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body=_valid_post_body(),
+                jwt_claims=_default_user_claims(),
+            ),
             FakeLambdaContext(),
             runtime=self.runtime,
         )
@@ -283,6 +510,7 @@ class TestCommandApiLambda(unittest.TestCase):
                 "/v1/scenarios",
                 body=body,
                 headers={"Content-Type": "application/json", "Idempotency-Key": "client_req_01"},
+                jwt_claims=_default_user_claims(),
             ),
             FakeLambdaContext(),
             runtime=self.runtime,
@@ -298,6 +526,7 @@ class TestCommandApiLambda(unittest.TestCase):
                 "/v1/scenarios",
                 body=body,
                 headers={"Content-Type": "application/json", "Idempotency-Key": "client_req_01"},
+                jwt_claims=_default_user_claims(),
             ),
             FakeLambdaContext(),
             runtime=self.runtime,
@@ -317,6 +546,7 @@ class TestCommandApiLambda(unittest.TestCase):
                 "/v1/scenarios",
                 body=changed,
                 headers={"Content-Type": "application/json", "Idempotency-Key": "client_req_01"},
+                jwt_claims=_default_user_claims(),
             ),
             FakeLambdaContext(),
             runtime=self.runtime,
@@ -366,9 +596,14 @@ class TestCommandApiLambda(unittest.TestCase):
         )
         self.assertEqual(wrong_group["statusCode"], 403)
 
-        # Create scenario first
+        # Create scenario first (designated Cognito operator with OperatorCommandClient)
         created = lambda_handler(
-            _http_event("POST", "/v1/scenarios", body=_valid_post_body()),
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body=_valid_post_body(),
+                jwt_claims=_default_user_claims(),
+            ),
             FakeLambdaContext(),
             runtime=self.runtime,
         )
@@ -376,12 +611,15 @@ class TestCommandApiLambda(unittest.TestCase):
         scn_id = created_body["scenario_id"]
         orig_evt_id = created_body["event_id"]
 
-        # Operator overview shows scenario & real DLQ status
+        # Operator overview shows scenario & real DLQ status (handles bracketed group format too)
         overview = lambda_handler(
             _http_event(
                 "GET",
                 "/v1/operator/overview",
-                jwt_claims={"sub": "op-1", "cognito:groups": "[operator]"},
+                jwt_claims={
+                    **_default_user_claims(),
+                    "cognito:groups": "[operator]",
+                },
             ),
             FakeLambdaContext(),
             runtime=self.runtime,
@@ -397,7 +635,10 @@ class TestCommandApiLambda(unittest.TestCase):
                 "POST",
                 f"/v1/operator/scenarios/{scn_id}/acknowledge",
                 body={"action": "REPLAY_DUPLICATE_EVENT", "note": "Verify idempotent SQS handling"},
-                jwt_claims={"sub": "op-1", "cognito:groups": "operator"},
+                jwt_claims={
+                    **_default_user_claims(),
+                    "cognito:groups": "operator",
+                },
             ),
             FakeLambdaContext(),
             runtime=self.runtime,

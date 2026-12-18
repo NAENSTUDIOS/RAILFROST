@@ -1,107 +1,68 @@
-# RAILFROST v2.0 — Mumbai (`ap-south-1`) FinOps Cost Estimate
+# RAILFROST 3.0 — Mumbai (`ap-south-1`) FinOps Cost Estimate
 
 > [!NOTE]
-> **Pricing Verification Date:** `2026-12-17` | **Target Region:** `Asia Pacific (Mumbai)` (`ap-south-1`) | **Currency Basis:** USD (`ex-18% GST`). Accounts billed in India through Amazon Internet Services Private Limited (AISPL) receive INR billing plus applicable GST (`18%`), subject to Indian tax rules.
+> **Pricing Verification Date:** `2026-12-17` | **Target Region:** `Asia Pacific (Mumbai)` (`ap-south-1`) | **Billing Basis:** USD (`ex-18% GST`). Accounts billed in India via Amazon Internet Services Private Limited (AISPL) receive INR invoices plus `18%` GST, subject to Indian tax rules. **AWS Budgets alert only — they are NOT hard spending caps.** Enforced spend safety relies on atomic DynamoDB cumulative daily & monthly counters (`lambda_handler.py`, `simulation_controller.py`, `simulation_repo.py`). **Zero zero-bill promise is made.**
 
-## 1. Official AWS Pricing Sources & Verified `ap-south-1` Unit Rates
+---
 
-| Service | Official AWS Source Link | Verified `ap-south-1` Rate (USD) | Free Tier Allowance (Subject to Account Age / Org Limits) |
+## 1. Official AWS Price List Verified `ap-south-1` Unit Rates
+
+Verified against AWS public Offer Index JSON (`pricing.us-east-1.amazonaws.com/offers/v1.0/aws/.../current/ap-south-1/index.json`) and official AWS pricing pages:
+
+| Service (RAILFROST Resource Count) | Verified `ap-south-1` Unit Rates (USD) | Cross-Region / Conditional Free Tier & Credit Notes |
+| :--- | :--- | :--- |
+| **AWS Lambda** (`7` `arm64`: 256–512 MB) | `$0.20 / 1M requests`; `~$0.0000133334 / GB-s` (`~20%` below x86) | **1M reqs/mo + 400k GB-s/mo** Always Free (shared across AWS account/org) |
+| **API Gateway HTTP API** (`1` API) | `~$1.00–$1.14 / 1M requests` (512 KB increments) + `~$0.1093 / GB` egress | **1M reqs/mo** (**12-month Free Tier ONLY**; expired accounts pay metered rate) |
+| **DynamoDB On-Demand** (`1` Table, 7d TTL) | **$0.71 / 1M WRU** (1 KB std; `2×` = **2 WRU/KB transactional**), **$0.1425 / 1M RRU** (4 KB), `~$0.285–$0.30 / GB-mo` | `25 GB` storage Always Free (shared account-wide); **On-Demand WRUs/RRUs are NOT covered by Free Tier** |
+| **EventBridge Custom Bus** (`1` Bus, `1` Rule) | **$1.00 / 1M custom events**; same-account SQS target `$0.00` | **NO Always-Free allowance** for custom bus ingress |
+| **SQS Standard** (`3` Queues + `3` Lambda ESM Pollers) | **$0.40 / 1M requests** (64 KB chunks; includes **empty-queue EventSourceMapping polling**) | **1M requests/mo** Always Free (shared account-wide); idle `3` SQS ESMs emit `~390k–600k` empty `ReceiveMessage` poll requests/mo (`$0.00` in clean FT; `~$0.16–$0.24/mo` if org FT exhausted) |
+| **S3 Standard** (`1` Versioned Private Bucket) | **$0.025 / GB-mo**; PUT/LIST **$0.005 / 1k**; GET **$0.0004 / 1k** | **12-month Free Tier ONLY** (`5 GB`, `20k GET`, `2k PUT`); expired accounts pay full metered rate |
+| **Amazon Bedrock (`apac.amazon.nova-lite-v1:0`)** | **Verified Mumbai (`ap-south-1`) SKUs `PY5E8METEQZFRRSJ` / `QYJYUMWHZ5DE83EE`:** **$0.071 / 1M input tokens**, **$0.284 / 1M output tokens** *(NOT `$0.06/$0.24` US baseline; ~18.3% higher in Mumbai)* | **Cross-region profile destinations (`get-inference-profile`):** routes dynamically within **6 APAC regions** (`ap-south-1`, `ap-southeast-1`, `ap-southeast-2`, `ap-northeast-1`, `ap-northeast-2`, `ap-northeast-3`). Billed at **`ap-south-1` source-region rates**, zero inter-region transfer surcharge; **NOT Free Tier covered** (`~$0.000405 / cycle` at `2.5k` in + `800` out) |
+| **Amazon SageMaker Serverless Inference** (`2048 MB`, Scale-to-Zero) | **Verified SKU `7Z59FRSTKWAVVFK2`:** **$0.0000400000 / compute-sec** (`2048 MB`), `~$0.016 / GB` IN/OUT; zero idle GPU cost | **Conditional Free Tier ONLY:** `150,000s/mo` applies ONLY for the **first 2 months** from first SageMaker resource creation in the account — NOT permanent Always-Free |
+| **CloudWatch Logs** (`7` Groups v3 deployed + `1` SM optional) | **$0.67 / GB** ingestion; `~$0.03 / GB-mo` storage (7d retention) | **5 GB** ingestion + **5 GB** archive Always Free (shared account-wide) |
+| **CloudWatch Custom Metrics** (`16` max combinations) | **$0.30 / metric-month** (**prorated hourly**) | **10** custom metrics/mo Always Free (shared account-wide) |
+| **CloudWatch Alarms** (`4`) & **Dashboard** (`1`, `33` metrics) | Alarms **$0.10 / metric-mo** (`$0.40/mo` gross); Dashboard **$3.00 / mo** (`<= 50` metrics) | **10** standard alarms & **3** dashboards Always Free (shared account-wide) |
+| **Cognito User Pools** (`2` Pools: Operator + Passenger) | Essentials `$0.015 / MAU` above free tier | **10,000 MAUs/mo** Always Free (shared account-wide) |
+| **Amplify Hosting** (`1` Static SPA App) | Build **$0.01 / min**; Storage **$0.023 / GB-mo**; Served **$0.15 / GB** | **12-month Free Tier ONLY** (`1,000 min`, `5 GB`, `15 GB served`) |
+
+---
+
+## 2. Actual Per-Cycle Consumption Traced from Code
+
+1. **Exact Bedrock Invocations Traced per Cycle (`<= 1` call/cycle):**
+   - [simulation_controller.py](../backend/src/railfrost/events/simulation_controller.py) calls `ai_director.analyze_and_plan_next_cycle(...)` **once per executed cycle** (after the quota gate clears).
+   - [bedrock_director.py](../backend/src/railfrost/ai/bedrock_director.py) makes **at most 1 `client.converse(...)` call** combining AI Analyst + Open-Ended Scenario Director in one `toolUse` schema (`retries={"max_attempts": 1}` -> zero automatic SDK retry amplification; rejects fall back deterministically at `$0.00` token cost).
+   - **Data Processing Note:** Invoking `apac.amazon.nova-lite-v1:0` from `ap-south-1` processes prompts strictly within synthetic corridor JSON (`0` PII enforced by `assert_no_forbidden_pii`) across the 6 AWS APAC regions listed in `get-inference-profile`.
+2. **Verified DynamoDB Transactional Write-Unit (`TransactWriteItems`) Footprint (`~125–130 WRUs/cycle`):**
+   - Measuring actual serialized cycle items produced by `atomic_persist_cycle_results` shows **`50,439+` bytes (`~50 KB`)** across `14` items per cycle (`ENGINE#FOGCAST` `9.6 KB`, `ENGINE#PLATFORMFLOW` `10.5 KB`, `STATE` `10.4 KB`, `ENGINE#ALERT_GATE` `4.4 KB`, `ENGINE#FOGBRIDGE` `3.8 KB`, `ENGINE#JOURNEYGUARD` `3.1 KB`, `ML#SAGEMAKER` `2.5 KB`, `AI#BEDROCK` `~1.5–3 KB`, `CYCLE#META` `1.4 KB`, `IMPROVEMENT#COMPARISON` `1.4 KB`, `RUN#META` `2.0 KB`, `FINGERPRINT` / `PLAYBOOK` / `INDEX#SIMULATIONS` / `QUOTA#DAILY` / `QUOTA#MONTHLY`).
+   - Because DynamoDB bills transactions at **`2 × ceil(KB / 1)` WRUs**, 1 real v3 cycle uses **`~120–130 Transactional WRUs`** (`~$0.000092 / cycle` at `$0.71/1M` WRU — **8× higher WRU count than an unverified `15 WRU` estimate**, though still under `$0.0001/cycle`).
+3. **Exact CloudWatch Custom Metric Combinations (`16` max `Namespace: RAILFROST`):**
+   - `railfrost-command` (`6`): `ScenarioAccepted`, `EventBridgePublishFailure`, `OperatorRecoveryTriggered`, `OperatorDuplicateEventReplay`, `SimulationRunStarted`, `SimulationRunStopped`.
+   - `railfrost-worker` (`8`): `ScenarioCompleted`, `WorkerExecutionDurationMs`, `ScenarioDlqExhausted`, `WorkerValidationFailure`, `IdempotencyPayloadConflict`, `TerminalFailureBlocked`, `WorkerRetryScheduled`, `WorkerExecutionFailure`.
+   - `railfrost-sim-controller` (`2`): `SimulationCycleCompleted`, `SimulationAiQuotaReached`.
+   - Healthy steady-state emits **`6`–`7` combinations** (inside `10` Always-Free); triggering every fault/quota/recovery test emits up to **`16`** (`6` above Always-Free = `+$1.80/mo`).
+
+---
+
+## 3. Atomic Cumulative Spend Safeguards (Not Relying on AWS Budgets)
+
+Enforced atomically in DynamoDB (`QUOTA#DAILY#<YYYY-MM-DD>`, `PK` `QUOTA#MONTHLY#<YYYY-MM>`, `SK="LIMITS"`) inside [simulation_repo.py](../backend/src/railfrost/repositories/simulation_repo.py), [lambda_handler.py](../backend/src/railfrost/api/lambda_handler.py), and [simulation_controller.py](../backend/src/railfrost/events/simulation_controller.py):
+- **Default Enforced Hard Limits:** **`10` simulation runs/day**, **`60` cycles/day** & **`60` AI cycles/day**, **`300` cycles/month** & **`300` AI cycles/month** (hard ceiling clamp prevents accidental runaway configuration; single run max `20` cycles, SQS `DelaySeconds >= 60`, active singleton lock `SIM#ACTIVE_LOCK`).
+- **Fail-Safe AI Shutdown:** `SimulationControllerFunction` reserves daily + monthly quota via conditional `TransactWriteItems` **before invoking SageMaker or Bedrock**. Once reached, it invokes **0** Bedrock / SageMaker requests, writes `ABORTED` + `halt_reason_code="CUMULATIVE_AI_QUOTA_EXCEEDED"`, releases `SIM#ACTIVE_LOCK`, and halts cycle chaining.
+- **Hard Daily & Monthly Worst-Case AI/ML Spend Cap at Default Limits (`300` cycles/mo):** At `$0.000405` Bedrock (`ap-south-1`) + `~$0.0006` SageMaker Serverless (`2048 MB`, ~`1.5s–2s` incl. amortized cold starts) + `~$0.0001` DDB/Lambda/SQS = `~$0.0011/cycle` -> **capped at `~$0.33/mo` gross AI/ML/compute** (`$0.07/day` cap at `60` cycles/day).
+
+---
+
+## 4. Separated V2 Existing Cost vs. V3 Incremental Cost vs. Combined Total (`ap-south-1`, USD ex-18% GST)
+
+| Layer / Monthly Workload Band | Gross Cost (No FT Contention Excluded / Zero Credits) | Under Clean Account FT (`< 12m`, No CW Contention) | Key Drivers Included |
 | :--- | :--- | :--- | :--- |
-| **AWS Lambda (`arm64` / Graviton2, 256 MB)** | [aws.amazon.com/lambda/pricing](https://aws.amazon.com/lambda/pricing/) | `$0.20 / 1M requests`; `~$0.0000133334 / GB-s` (`~20%` below x86) | **1M requests/mo** & **400,000 GB-s/mo** (Always Free across org) |
-| **Amazon API Gateway (HTTP API)** | [aws.amazon.com/api-gateway/pricing](https://aws.amazon.com/api-gateway/pricing/) | `~$1.00–$1.14 / 1M requests` (512 KB chunks) + `~$0.1093 / GB` Internet egress | **1M HTTP API calls/mo** (First 12 months for eligible accounts; data transfer egress applies beyond 100 GB shared Free Tier) |
-| **Amazon DynamoDB (On-Demand)** | [aws.amazon.com/dynamodb/pricing/on-demand](https://aws.amazon.com/dynamodb/pricing/on-demand/) | **$0.71 / 1M WRU** (1 KB items), **$0.1425 / 1M RRU** (4 KB reads), `~$0.285–$0.30 / GB-mo` (Mumbai storage after Nov 2024 50% throughput cut) | **25 GB storage** + 25 WCU/RCU provisioned-equivalent baseline (`On-Demand` WRU/RRU requests are metered unless covered by short-term credits) |
-| **Amazon EventBridge (Custom Bus)** | [aws.amazon.com/eventbridge/pricing](https://aws.amazon.com/eventbridge/pricing/) | **$1.00 / 1M custom events** (64 KB chunks); same-account Lambda/SQS delivery `$0.00` | AWS Management Events free; **Custom Bus ingress has no ongoing free tier** |
-| **Amazon SQS (Standard Queue & DLQ)** | [aws.amazon.com/sqs/pricing](https://aws.amazon.com/sqs/pricing/) | **$0.40 / 1M API requests** (64 KB chunks) | **1M requests/mo** (Always Free) |
-| **Amazon S3 (Standard)** | [aws.amazon.com/s3/pricing](https://aws.amazon.com/s3/pricing/) | **$0.025 / GB-mo** (first 50 TB); PUT/LIST **$0.005 / 1k**; GET **$0.0004 / 1k** | 12-mo Free Tier (`5 GB`, `20k GET`, `2k PUT`); expired accounts pay metered rates |
-| **Amazon CloudWatch** | [aws.amazon.com/cloudwatch/pricing](https://aws.amazon.com/cloudwatch/pricing/) | Ingestion **$0.67 / GB** (Mumbai); Storage `~$0.03 / GB-mo`; Custom Metrics **$0.30 / metric-mo**; Standard Alarms **$0.10 / alarm-mo** | **5 GB log ingestion & archival**, **10 custom metrics**, **10 alarms** (Always Free across org) |
-| **Amazon Cognito (User Pool — Essentials/Lite)** | [aws.amazon.com/cognito/pricing](https://aws.amazon.com/cognito/pricing/) | Essentials `$0.015 / MAU` (Lite `$0.0055 / MAU`) above free tier | **10,000 MAUs/mo** (Always Free for Lite & Essentials tiers) |
-| **AWS Amplify Hosting (Static SPA)** | [aws.amazon.com/amplify/pricing](https://aws.amazon.com/amplify/pricing/) | Build **$0.01 / min** (4 vCPU/8 GB); Storage **$0.023 / GB-mo**; Served **$0.15 / GB** | 12-mo Free Tier (`1,000 build mins`, `5 GB storage`, `15 GB served`) |
-| **Amazon SNS (Disabled by Default)** | [aws.amazon.com/sns/pricing](https://aws.amazon.com/sns/pricing/) | **$0.50 / 1M publishes**; HTTP **$0.60 / 1M** | **$0.00 incurred** while `EnableSnsDispatch='false'` |
+| **Existing V2 Recurring Baseline** *(Idle `railfrost-demo` stack + light demo traffic + `3` SQS ESM pollers)* | **`~$3.80 – $4.35 / mo`** | **`~$0.02 – $0.25 / mo`** *(if Amplify build/egress stays within 12m FT & `<=10` CW metrics fire)* | Dashboard (`$3.00`), 4 Alarms (`$0.40`), `~6`–`8` CW custom metrics if FT shared (`$1.80–$2.40` prorated), `~390k–600k` empty SQS ESM polls (`$0.16–$0.24` gross, `$0.00` FT), Amplify builds (`~$0.18–$0.50` if `>12m`) |
+| **New V3 Incremental (`1` Six-Cycle Run)** | **`~$0.004 / run`** | **`~$0.003 / run`** *(Bedrock + ~130 DDB WRU/cyc not FT-covered)* | `6` Bedrock Nova Lite Mumbai (`$0.0024`), `6` SM calls (`$0.0006` gross, `$0` within 2m SM FT), `~780` DDB WRUs (`$0.00055`), `6` SQS/Lambda (`$0.0001`) |
+| **New V3 Incremental (`1` Twenty-Cycle Max Run)** | **`~$0.013 / run`** | **`~$0.010 / run`** | `20` Bedrock Mumbai (`$0.0081`), `20` SM calls (`$0.002`), `~2,600` DDB WRUs (`$0.0018`) |
+| **New V3 Incremental (`10` Runs/Day = `60` cycles/day)** | **`~$0.039 / day`** (`~$0.27 / wk`) | **`~$0.030 / day`** (`~$0.21 / wk`) | Daily cap (`60` cycles/day): `~$0.024` Bedrock + `~$0.006` SM + `~$0.006` DDB WRUs + Lambda/SQS |
+| **Combined V2+V3 (`7`-Day Hackathon, `~70` runs / `420` cyc)** | **`~$1.95 – $2.35 / wk`** | **`~$0.25 – $0.75 / wk`** | Prorated V2 Dashboard+Alarms (`$0.79`) + CW metrics (`$0.42–$1.12` gross) + `420` cycles (`~$0.28` gross / `~$0.21` clean FT) + Amplify/polls |
+| **Combined V2+V3 (`30`-Day Full Monthly Cap, `300` cyc/mo + V2)** | **`~$5.20 – $9.15 / mo`** *(range reflects `7` steady vs `16` full CW metrics + `~390k–600k` SQS pollers)* | **`~$0.45 – $2.35 / mo`** | Existing V2 Dashboard/Alarms/Metrics + `300` v3 cycles (`~$0.33` gross AI/ML/DDB) + `2`-mo conditional SM FT expiration caveat + Amplify (`~$0.18–$0.90`) |
 
-> [!WARNING]
-> **Pricing Calculator & Free Tier Eligibility:** Verify account-specific 12-month Free Tier expiration on older AWS accounts in the [AWS Pricing Calculator](https://calculator.aws/) (`ap-south-1`). Always-Free quotas (Lambda, SQS, CloudWatch base allowance, Cognito 10k MAU) are shared at the AWS Organization/account level, so pre-existing workloads in the same account consume part of those allowances.
-
----
-
-## 2. Per-Scenario Workload Assumptions & Metering Model
-
-Each simulated RAILFROST user run (`POST /v1/scenarios` + average `4` `GET /v1/scenarios/{id}` polls + initial corridor read) produces roughly:
-- **HTTP API + Command Lambda:** ~6 HTTP requests (`256 MB`, avg `120 ms` = `0.03 GB-s` each -> `0.18 GB-s/scenario`).
-- **EventBridge:** `1` custom `ScenarioRequested` event.
-- **SQS:** ~3 API actions (rule SendMessage, Lambda ReceiveMessage, Lambda DeleteMessage).
-- **Worker Lambda:** `1` invocation (`256 MB`, avg `350 ms` including S3 fetch + 5 engines + DynamoDB writes = `0.0875 GB-s`).
-- **DynamoDB Writes per Scenario:** ~14 WRUs (`META` create + `INDEX#SCENARIOS` + `EVENT#IDEMPOTENCY` lock/complete + `WORKER_STARTED` + 5 `ENGINE#*` items + `RESULT#SUMMARY` + `COMPLETE` update; conservatively modeled at **25 WRUs/scenario**).
-- **DynamoDB Reads per Scenario:** ~15 RRUs across worker idempotency/meta fetch + `GET` polls (`4` polls * `~3` RRUs; conservatively **20 RRUs/scenario**).
-- **S3 Requests per Scenario:** `5` `GET` requests (5 JSON files in `demo-corridor-v1/`) totaling `~50 KB` intra-region (`ap-south-1` Lambda -> `ap-south-1` S3 incurs zero public internet transfer charge).
-- **Storage & Retention:** Static S3 fixtures `< 1 MB`; 7-day `expires_at` TTL keeps DynamoDB working set bounded cleanly (`< 1 GB` even at high scale); CloudWatch log groups expire every 7 days.
-
----
-
-## 3. Scenario Cost Breakdown (Monthly Run-Rate Estimates)
-
-### Scenario A — Initial Demo (Test Team / Private Validation)
-- **Assumptions:** `50 scenarios/month`, `500 HTTP API requests/month` (`Command` `500` invocations, `Worker` `50` invocations), `2` Cognito operator accounts, `5` Amplify CI builds (`15 mins`), `0.2 GB` static CDN served, `0.05 GB` CloudWatch logs, `4` alarms, `4` custom EMF metrics, `EnableSnsDispatch='false'`.
-
-| Service | Usage | Gross Rate Cost (No Free Tier) | Expected Billable Cost (With Always-Free / New-Account FT) |
-| :--- | :--- | :--- | :--- |
-| Amplify Hosting | `15` build min, `< 50 MB` stored, `0.2 GB` served | `$0.18` | `$0.00` *(within 12-mo FT; `$0.18` post-FT)* |
-| API Gateway HTTP API | `500` requests, `< 10 MB` egress | `$0.01` | `$0.00` *(within 12-mo FT; `$0.01` post-FT)* |
-| AWS Lambda (`arm64`) | `550` reqs, `~19 GB-s` | `$0.00` | `$0.00` *(Always Free: 1M req / 400k GB-s)* |
-| EventBridge Custom Bus | `50` events | `< $0.01` (`$0.00005`) | `$0.00` (`$0.00005`) |
-| SQS + DLQ | `150` requests | `$0.00` | `$0.00` *(Always Free: 1M req)* |
-| DynamoDB On-Demand | `1,250` WRU, `1,000` RRU, `< 0.01 GB` | `< $0.01` (`$0.004`) | `< $0.01` |
-| S3 Standard | `< 0.01 GB`, `250 GET`, `10 PUT` | `$0.00` | `$0.00` |
-| CloudWatch Logs/Metrics/Alarms | `0.05 GB` logs, `4` metrics, `4` alarms | `$1.63` (`$0.03` logs + `$1.20` metrics + `$0.40` alarms) | `$0.00` *(within Always Free: 5 GB logs, 10 metrics, 10 alarms)* |
-| Cognito User Pool | `2` MAUs | `$0.00` | `$0.00` *(Always Free up to 10,000 MAUs)* |
-| SNS Topic (`false`) | `0` publishes | `$0.00` | `$0.00` |
-| **Total Scenario A** | | **~$1.83 / mo** | **~$0.01–$0.20 / mo** *(+ 18% GST; higher if CloudWatch Always-Free quota already consumed)* |
-
----
-
-### Scenario B — Hackathon Usage (Judges & Live Evaluation)
-- **Assumptions:** `3,000 scenarios/month` (~100/day peak bursts), `20,000` total HTTP API requests (`Command` `20k`, `Worker` `3k`), `10` Cognito operator testers, `15` Amplify builds (`45 mins`), `3 GB` frontend CDN egress, `0.3 GB` CloudWatch logs, `6` custom EMF metrics across Command/Worker namespaces, `4` CloudWatch alarms, `EnableSnsDispatch='false'`.
-- **Storage & Retention:** S3 `< 5 MB` (versioned fixtures), DynamoDB `< 25 MB` steady state (7-day TTL evicts older records automatically).
-
-| Service | Usage | Gross Rate Cost (No Free Tier) | Expected Billable Cost (Post Always-Free / FT Notes) |
-| :--- | :--- | :--- | :--- |
-| Amplify Hosting | `45` build min, `< 50 MB` stored, `3 GB` served | `$0.90` (`$0.45` build + `$0.45` egress) | `$0.00` *(within 12-mo FT; `$0.90` post-FT)* |
-| API Gateway HTTP API | `20,000` requests, `~0.2 GB` JSON egress | `$0.04` | `$0.00`–`$0.04` *(within 12-mo FT if eligible)* |
-| AWS Lambda (`arm64`) | `23,000` reqs, `~863 GB-s` | `$0.02` | `$0.00` *(Always Free covers up to 1M req / 400k GB-s)* |
-| EventBridge Custom Bus | `3,000` events | `$0.01` (`$0.003`) | `$0.01` |
-| SQS + DLQ | `9,000` requests | `$0.00` | `$0.00` *(Always Free: 1M req)* |
-| DynamoDB On-Demand | `75,000` WRU, `60,000` RRU, `0.025 GB` | `$0.07` (`$0.053` WRU + `$0.009` RRU + `$0.008` stg) | `$0.07` |
-| S3 Standard | `< 0.01 GB`, `15,000 GET`, `50 PUT` | `$0.01` | `$0.01` |
-| CloudWatch Logs/Metrics/Alarms | `0.3 GB` logs, `6` metrics, `4` alarms | `$2.41` (`$0.20` logs + `$1.80` metrics + `$0.40` alarms + `$0.01` stg) | `$0.00` *(within Always Free 5 GB/10 metrics/10 alarms; `$2.41` if exhausted by other stacks)* |
-| Cognito User Pool | `10` MAUs | `$0.00` | `$0.00` *(within 10k MAU free tier)* |
-| SNS Topic (`false`) | `0` publishes | `$0.00` | `$0.00` |
-| **Total Scenario B** | | **~$3.46 / mo** | **~$0.09–$1.03 / mo** *(up to `~$3.46/mo` if account Free Tiers exhausted + 18% GST)* |
-
----
-
-### Scenario C — Higher-Than-Expected Traffic (Upper-Bound Stress Assumption)
-- **Assumptions:** `100,000 scenarios/month`, `600,000` total HTTP API requests (`Command` `600k`, `Worker` `100k`), `250` Cognito operators/evaluators, `30` Amplify builds (`90 mins`), `25 GB` Amplify static asset egress, `10 GB` CloudWatch JSON log ingestion (at `INFO` verbosity), `12` custom metrics (exceeds 10 free metrics), `4` CloudWatch alarms, `EnableSnsDispatch='false'`.
-- **Storage & Retention:** DynamoDB `~1.0 GB` rolling 7-day working set (`7/30` retention effect via `expires_at`), S3 `0.01 GB` fixtures (`500k` GETs).
-
-| Service | Usage | Gross Rate Cost (No Free Tier) | Expected Billable Cost (Subtracting Only Always-Free Tier) |
-| :--- | :--- | :--- | :--- |
-| Amplify Hosting | `90` min build, `< 1 GB` stored, `25 GB` served | `$4.65` (`$0.90` + `$3.75`) | `$2.40` *(if 12-mo FT active: `$0 + $1.50` overage; post-FT: `$4.65`)* |
-| API Gateway HTTP API | `600,000` requests (`~$0.68` @ `$1.14/M`), `6 GB` egress | `$1.34` | `$1.34` *(post-12mo FT; within 100 GB shared egress FT = `$0.68`)* |
-| AWS Lambda (`arm64`) | `700,000` reqs, `~26,750 GB-s` | `$0.50` | `$0.00` *(Still safely inside Always Free 1M req / 400k GB-s)* |
-| EventBridge Custom Bus | `100,000` events | `$0.10` | `$0.10` |
-| SQS + DLQ | `300,000` requests | `$0.12` | `$0.00` *(Always Free: 1M req)* |
-| DynamoDB On-Demand | `2.5M WRU`, `2.0M RRU`, `1.0 GB` | `$2.36` (`$1.78` WRU + `$0.29` RRU + `$0.30` stg) | `$2.36` |
-| S3 Standard | `0.01 GB`, `500,000 GET`, `100 PUT` | `$0.20` | `$0.20` |
-| CloudWatch Logs/Metrics/Alarms | `10 GB` logs, `1.5 GB` archive, `12` metrics, `4` alarms | `$10.75` (`$6.70` ing + `$0.05` stg + `$3.60` metrics + `$0.40` alarms) | `$4.00` (`5 GB` overage * `$0.67` + `2` overage metrics * `$0.30` + `$0.05` stg) |
-| Cognito User Pool | `250` MAUs | `$3.75` (`Essentials`) | `$0.00` *(within 10k MAU free tier)* |
-| SNS Topic (`false`) | `0` publishes | `$0.00` | `$0.00` |
-| **Total Scenario C** | | **~$23.77 / mo** | **~$10.40–$12.65 / mo** *(+ 18% GST)* |
-
----
-
-## 4. Potential Additional Charges & FinOps Guardrails
-
-1. **AWS Budgets Are Notifications, NOT Hard Spending Caps:** Creating a `$5` or `$10` Zero-Spend / Forecast Budget triggers email/SNS notifications only; AWS continues metering requests unless you explicitly throttle or delete the stack.
-2. **Forbidden Services Kept Out:** Keeping HTTP API (`$default`), `PAY_PER_REQUEST`, VPC-less Lambdas, and static Amplify SPA eliminates idle hourly NAT Gateway charges (~$32+/mo per NAT Gateway), RDS/EC2 compute hours, and Provisioned DynamoDB capacity fees.
-3. **Log Verbosity Guard:** [lambda_handler.py](file:///C:/Users/nasir/OneDrive/Desktop/RAILFROST/backend/src/railfrost/api/lambda_handler.py) and [worker_handler.py](file:///C:/Users/nasir/OneDrive/Desktop/RAILFROST/backend/src/railfrost/events/worker_handler.py) avoid logging full scenario documents, protecting CloudWatch `$0.67/GB` ingestion costs.
-4. **S3 Caching Note:** Each scenario run currently issues `5` S3 `GET` calls (`~$0.002` per `1,000` runs). At high sustained throughput, warm-container ETag caching can further lower S3 API requests without altering fixture immutability.
-5. **Polling Cadence:** UI polling runs every `2.5s` (`pollIntervalMs = 2500`) and stops immediately on terminal `COMPLETE`/`FAILED`, capping client read fanout.
+*(Add **18% GST** on AISPL India invoices; zero NAT Gateways (`~$32+/mo` avoided), zero provisioned GPUs, and zero SageMaker costs when idle / disabled. Follow [DEPLOYMENT_ROLLBACK.md](DEPLOYMENT_ROLLBACK.md) / [TEARDOWN.md](TEARDOWN.md) cleanly after judging to stop `$3.40+/mo` baseline CloudWatch/SQS poller charges.)*
+5. **Excluded High-Cost Services Enforced:** Zero NAT Gateways (`~$32+/mo` avoided), provisioned EC2/GPU SageMaker endpoints (`ml.g4dn`/`ml.m5` always-on avoided via Serverless Scale-to-Zero), EventBridge infinite recurring schedulers, ECS, EKS, RDS, Neptune, Provisioned DynamoDB, SMS, or WhatsApp charges exist.

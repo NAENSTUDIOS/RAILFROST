@@ -5,9 +5,18 @@ import type {
   OperatorAcknowledgeRequest,
   OperatorAcknowledgeResponse,
   OperatorOverviewResponse,
+  PassengerJoinRequest,
+  PassengerJoinResponse,
+  PassengerJourneysResponse,
+  PauseResumeSimulationResponse,
   PublicErrorResponse,
   ScenarioStatusResponse,
+  SimulationCatalogResponse,
+  SimulationRunBundleResponse,
+  StartSimulationRequest,
+  StartSimulationResponse,
   StationZonesResponse,
+  StopSimulationResponse,
 } from "./contracts";
 
 export class RailfrostApiError extends Error {
@@ -209,8 +218,15 @@ export class RailfrostApiClient {
 
   public async createScenario(
     payload: CreateScenarioRequest,
-    options: { idempotencyKey?: string } = {}
+    options: { idToken?: string; idempotencyKey?: string } = {}
   ): Promise<CreateScenarioResponse> {
+    const cleanToken = options.idToken?.trim() ?? "";
+    if (!cleanToken) {
+      throw new RailfrostApiError(
+        "Designated Command Center operator authentication (ALLOW_CUSTOM_AUTH) is required to submit scenarios (POST /v1/scenarios).",
+        { statusCode: 401, errorCode: "AUTHENTICATION_REQUIRED" }
+      );
+    }
     if (!payload.corridor_id.trim()) {
       throw new RailfrostApiError("corridor_id is required.", {
         statusCode: 400,
@@ -229,6 +245,7 @@ export class RailfrostApiClient {
     return this.requestJson<CreateScenarioResponse>("/v1/scenarios", {
       method: "POST",
       body: payload,
+      idToken: cleanToken,
       idempotencyKey: options.idempotencyKey,
       allowRetries: false,
     });
@@ -310,6 +327,237 @@ export class RailfrostApiClient {
         idToken,
         allowRetries: false,
       }
+    );
+  }
+
+  /* ---------- RAILFROST 3.0 Operator Simulation, AI & Isolated Passenger APIs ---------- */
+
+  public async listSimulations(idToken: string): Promise<SimulationCatalogResponse> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Command Center authentication is required.", {
+        statusCode: 401,
+        errorCode: "MISSING_OPERATOR_TOKEN",
+      });
+    }
+    return this.requestJson<SimulationCatalogResponse>("/v1/operator/simulations", {
+      method: "GET",
+      idToken,
+    });
+  }
+
+  public async getSimulationRun(
+    runId: string,
+    idToken: string
+  ): Promise<SimulationRunBundleResponse> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Command Center authentication is required.", {
+        statusCode: 401,
+        errorCode: "MISSING_OPERATOR_TOKEN",
+      });
+    }
+    return this.requestJson<SimulationRunBundleResponse>(
+      `/v1/operator/simulations/${encodeURIComponent(runId.trim())}`,
+      { method: "GET", idToken }
+    );
+  }
+
+  public async startSimulation(
+    request: StartSimulationRequest,
+    idToken: string
+  ): Promise<StartSimulationResponse> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Command Center authentication is required.", {
+        statusCode: 401,
+        errorCode: "MISSING_OPERATOR_TOKEN",
+      });
+    }
+    return this.requestJson<StartSimulationResponse>("/v1/operator/simulations", {
+      method: "POST",
+      body: request,
+      idToken,
+      allowRetries: false,
+    });
+  }
+
+  public async stopSimulation(
+    runId: string,
+    idToken: string,
+    options?: { note?: string; dlq_sk?: string }
+  ): Promise<StopSimulationResponse> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Command Center authentication is required.", {
+        statusCode: 401,
+        errorCode: "MISSING_OPERATOR_TOKEN",
+      });
+    }
+    return this.requestJson<StopSimulationResponse>(
+      `/v1/operator/simulations/${encodeURIComponent(runId.trim())}/stop`,
+      { method: "POST", body: options ?? {}, idToken, allowRetries: false }
+    );
+  }
+
+  public async pauseSimulation(
+    runId: string,
+    idToken: string
+  ): Promise<PauseResumeSimulationResponse> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Command Center authentication is required.", {
+        statusCode: 401,
+        errorCode: "MISSING_OPERATOR_TOKEN",
+      });
+    }
+    return this.requestJson<PauseResumeSimulationResponse>(
+      `/v1/operator/simulations/${encodeURIComponent(runId.trim())}/pause`,
+      { method: "POST", body: {}, idToken, allowRetries: false }
+    );
+  }
+
+  public async resumeSimulation(
+    runId: string,
+    idToken: string
+  ): Promise<PauseResumeSimulationResponse> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Command Center authentication is required.", {
+        statusCode: 401,
+        errorCode: "MISSING_OPERATOR_TOKEN",
+      });
+    }
+    return this.requestJson<PauseResumeSimulationResponse>(
+      `/v1/operator/simulations/${encodeURIComponent(runId.trim())}/resume`,
+      { method: "POST", body: {}, idToken, allowRetries: false }
+    );
+  }
+
+  public async recoverSimulationDlq(
+    runId: string,
+    idToken: string,
+    options: { note: string; dlq_sk?: string }
+  ): Promise<PauseResumeSimulationResponse> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Command Center authentication is required.", {
+        statusCode: 401,
+        errorCode: "MISSING_OPERATOR_TOKEN",
+      });
+    }
+    return this.requestJson<PauseResumeSimulationResponse>(
+      `/v1/operator/simulations/${encodeURIComponent(runId.trim())}/resume`,
+      {
+        method: "POST",
+        body: {
+          action: "RECOVER_DLQ_CYCLE",
+          note: options.note,
+          dlq_sk: options.dlq_sk,
+        },
+        idToken,
+        allowRetries: false,
+      }
+    );
+  }
+
+  public async listPassengerJourneys(idToken: string): Promise<PassengerJourneysResponse> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Passenger Cognito authentication is required.", {
+        statusCode: 401,
+        errorCode: "PASSENGER_AUTH_REQUIRED",
+      });
+    }
+    return this.requestJson<PassengerJourneysResponse>("/v1/passenger/journeys", {
+      method: "GET",
+      idToken,
+    });
+  }
+
+  public async joinPassengerJourney(
+    request: PassengerJoinRequest,
+    idToken: string
+  ): Promise<PassengerJoinResponse> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Passenger Cognito authentication is required.", {
+        statusCode: 401,
+        errorCode: "PASSENGER_AUTH_REQUIRED",
+      });
+    }
+    return this.requestJson<PassengerJoinResponse>("/v1/passenger/journeys/join", {
+      method: "POST",
+      body: request,
+      idToken,
+      allowRetries: false,
+    });
+  }
+
+  public async getPassengerJourney(
+    runId: string,
+    idToken: string
+  ): Promise<PassengerJoinResponse> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Passenger Cognito authentication is required.", {
+        statusCode: 401,
+        errorCode: "PASSENGER_AUTH_REQUIRED",
+      });
+    }
+    return this.requestJson<PassengerJoinResponse>(
+      `/v1/passenger/journeys/${encodeURIComponent(runId.trim())}`,
+      { method: "GET", idToken }
+    );
+  }
+
+  public async fetchPublicNetworkState(): Promise<Record<string, unknown>> {
+    return this.requestJson<Record<string, unknown>>("/v1/network/state", {
+      method: "GET",
+    });
+  }
+
+  public async advanceOperatorNetwork(
+    minutes: number,
+    idToken: string
+  ): Promise<Record<string, unknown>> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Command Center authentication is required.", {
+        statusCode: 401,
+        errorCode: "MISSING_OPERATOR_TOKEN",
+      });
+    }
+    return this.requestJson<Record<string, unknown>>("/v1/operator/network/advance", {
+      method: "POST",
+      body: { minutes },
+      idToken,
+      allowRetries: false,
+    });
+  }
+
+  public async searchPassengerServices(
+    idToken: string
+  ): Promise<{ services: Array<Record<string, unknown>>; data_mode: string }> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Passenger Cognito authentication is required.", {
+        statusCode: 401,
+        errorCode: "PASSENGER_AUTH_REQUIRED",
+      });
+    }
+    return this.requestJson<{ services: Array<Record<string, unknown>>; data_mode: string }>(
+      "/v1/passenger/services",
+      { method: "GET", idToken }
+    );
+  }
+
+  public async selectPassengerJourney(
+    payload: {
+      train_run_id: string;
+      origin_station_id: string;
+      destination_station_id: string;
+      travel_date: string;
+    },
+    idToken: string
+  ): Promise<{ journey: Record<string, unknown>; data_mode: string }> {
+    if (!idToken.trim()) {
+      throw new RailfrostApiError("Passenger Cognito authentication is required.", {
+        statusCode: 401,
+        errorCode: "PASSENGER_AUTH_REQUIRED",
+      });
+    }
+    return this.requestJson<{ journey: Record<string, unknown>; data_mode: string }>(
+      "/v1/passenger/journeys/select",
+      { method: "POST", body: payload, idToken, allowRetries: false }
     );
   }
 }

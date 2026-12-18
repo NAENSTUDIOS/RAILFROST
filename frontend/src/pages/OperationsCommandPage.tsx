@@ -1,15 +1,29 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import type { RailfrostApiClient } from "../api/client";
-import type { CognitoOperatorAuthClient, OperatorSession } from "../api/cognitoAuth";
+import {
+  isAuthorizedOperatorSession,
+  type CognitoOperatorAuthClient,
+  type OperatorSession,
+} from "../api/cognitoAuth";
 import {
   formatUtcToIstLabel,
   type CorridorResponse,
+  type CreateScenarioRequest,
+  type DisruptionSpec,
   type OperatorOverviewResponse,
   type ScenarioStatusResponse,
+  type SimulationRunBundleResponse,
   type StationZonesResponse,
 } from "../api/contracts";
+import { translateApiError, type TranslatedApiError } from "../api/errorMessages";
+import { CognitoAuthCard } from "../components/CognitoAuthCard";
+import { NetworkControlBoard } from "../components/NetworkControlBoard";
+import { OperatorIntelligencePanel } from "../components/OperatorIntelligencePanel";
 import { ProvenanceBanner } from "../components/ProvenanceBanner";
+import { ScenarioLabForm } from "../components/ScenarioLabForm";
 import { StatusBadge, toneForStatus } from "../components/StatusBadge";
+import type { AwsPipelineTelemetry } from "../state/scenarioState";
+import { formatUnknownSafe } from "../utils/formatting";
 
 export interface OperationsCommandPageProps {
   apiClient: RailfrostApiClient;
@@ -17,7 +31,18 @@ export interface OperationsCommandPageProps {
   session: OperatorSession | null;
   onSessionChange: (nextSession: OperatorSession | null) => void;
   activeScenario: ScenarioStatusResponse | null;
+  disruptionContext?: DisruptionSpec | null;
+  telemetry: AwsPipelineTelemetry;
+  isPolling?: boolean;
   onSelectScenario: (scenarioId: string) => Promise<void>;
+  activeSimulationRun?: SimulationRunBundleResponse | null;
+  awsConfigured?: boolean;
+  isSubmitting?: boolean;
+  conflictTrigger?: number;
+  onSubmitScenario?: (
+    payload: CreateScenarioRequest,
+    idempotencyKey: string
+  ) => Promise<"accepted" | "conflict" | "error">;
 }
 
 export function OperationsCommandPage({
@@ -26,75 +51,69 @@ export function OperationsCommandPage({
   session,
   onSessionChange,
   activeScenario,
+  disruptionContext = null,
+  telemetry,
+  isPolling = false,
   onSelectScenario,
+  activeSimulationRun = null,
+  awsConfigured = false,
+  isSubmitting = false,
+  conflictTrigger = 0,
+  onSubmitScenario,
 }: OperationsCommandPageProps) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [newPassword, setNewPassword] = useState("");
-  const [needsNewPassword, setNeedsNewPassword] = useState(false);
-  const [authMessage, setAuthMessage] = useState<string | null>(null);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [isSigningIn, setIsSigningIn] = useState(false);
-
   const [overview, setOverview] = useState<OperatorOverviewResponse | null>(null);
   const [corridor, setCorridor] = useState<CorridorResponse | null>(null);
   const [stationZones, setStationZones] = useState<StationZonesResponse | null>(null);
-  const [opsError, setOpsError] = useState<string | null>(null);
+  const [opsError, setOpsError] = useState<TranslatedApiError | null>(null);
   const [isLoadingOps, setIsLoadingOps] = useState(false);
+
+  const cognitoSummary = authClient.getConfigSummary();
+  const isOperatorAuthorized = isAuthorizedOperatorSession(
+    session,
+    cognitoSummary.designatedOperatorUsername,
+    cognitoSummary.commandClientId
+  );
 
   const [operatorNote, setOperatorNote] = useState(
     "Operator review verified against AWS SQS/DynamoDB pipeline evidence."
   );
   const [actionResultMessage, setActionResultMessage] = useState<string | null>(null);
   const [isSubmittingAction, setIsSubmittingAction] = useState(false);
+  const [networkState, setNetworkState] = useState<Record<string, unknown> | null>(null);
 
-  const cognitoSummary = authClient.getConfigSummary();
+  useEffect(() => {
+    if (!isOperatorAuthorized || !awsConfigured) return;
+    let active = true;
+    apiClient
+      .fetchPublicNetworkState()
+      .then((data) => {
+        if (active) setNetworkState(data);
+      })
+      .catch(() => {
+        // Non-blocking: existing overview/scenario panels remain functional
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOperatorAuthorized, awsConfigured, apiClient]);
 
-  async function handleSignIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setAuthError(null);
-    setAuthMessage(null);
-    setIsSigningIn(true);
+  async function handleAdvanceClock(minutes: number) {
+    if (!session?.idToken) return;
     try {
-      const result = await authClient.signIn(username, password);
-      if (result.kind === "NEW_PASSWORD_REQUIRED") {
-        setNeedsNewPassword(true);
-        setAuthMessage(result.message);
-      } else {
-        setNeedsNewPassword(false);
-        setPassword("");
-        onSessionChange(result.session);
-      }
+      const updated = await apiClient.advanceOperatorNetwork(minutes, session.idToken);
+      setNetworkState(updated);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Cognito sign-in failed.");
-    } finally {
-      setIsSigningIn(false);
+      setOpsError(translateApiError(err));
     }
   }
 
-  async function handleCompleteNewPassword(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setAuthError(null);
-    setIsSigningIn(true);
-    try {
-      const nextSession = await authClient.completeNewPassword(newPassword);
-      setNeedsNewPassword(false);
-      setPassword("");
-      setNewPassword("");
-      onSessionChange(nextSession);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Password challenge update failed.");
-    } finally {
-      setIsSigningIn(false);
+  function handleSessionChange(nextSession: OperatorSession | null) {
+    if (!nextSession) {
+      setOverview(null);
+      setActionResultMessage(null);
     }
-  }
-
-  function handleSignOut() {
-    authClient.signOut();
-    onSessionChange(null);
-    setOverview(null);
-    setActionResultMessage(null);
+    setOpsError(null);
+    onSessionChange(nextSession);
   }
 
   async function loadCorridorAndZones() {
@@ -108,17 +127,23 @@ export function OperationsCommandPage({
       setCorridor(cor);
       setStationZones(zones);
     } catch (err) {
-      setOpsError(
-        err instanceof Error ? err.message : "Failed to load corridor and station zone data."
-      );
+      setOpsError(translateApiError(err));
     } finally {
       setIsLoadingOps(false);
     }
   }
 
   async function loadOperatorOverview() {
-    if (!session || !session.hasOperatorRole) {
-      setOpsError("Operator group membership ('operator') is required.");
+    if (!session || !isOperatorAuthorized) {
+      setOpsError({
+        title: "Designated Operator Authorization Required",
+        userMessage:
+          "Unlock Command Center with the designated operator access code (OperatorCommandClient + 'operator' group).",
+        passengerMessage: "Operator access required.",
+        category: "auth",
+        isRetryable: false,
+        isIdempotencyConflict: false,
+      });
       return;
     }
     setOpsError(null);
@@ -133,9 +158,7 @@ export function OperationsCommandPage({
       setCorridor(cor);
       setStationZones(zones);
     } catch (err) {
-      setOpsError(
-        err instanceof Error ? err.message : "Failed to retrieve operator overview from AWS API."
-      );
+      setOpsError(translateApiError(err));
     } finally {
       setIsLoadingOps(false);
     }
@@ -144,16 +167,38 @@ export function OperationsCommandPage({
   async function triggerOperatorAction(
     action: "ACKNOWLEDGE" | "REPLAY_DUPLICATE_EVENT" | "REPROCESS_FAILED_SCENARIO"
   ) {
-    if (!session || !session.hasOperatorRole) {
-      setOpsError("Authenticated 'operator' Cognito role is required.");
+    if (!session || !isOperatorAuthorized) {
+      setOpsError({
+        title: "Designated Operator Role Required",
+        userMessage:
+          "Designated Command Center operator identity, 'operator' group, and CUSTOM_AUTH session are required.",
+        passengerMessage: "Operator access required.",
+        category: "auth",
+        isRetryable: false,
+        isIdempotencyConflict: false,
+      });
       return;
     }
     if (!activeScenario) {
-      setOpsError("Select a scenario first.");
+      setOpsError({
+        title: "No Scenario Selected",
+        userMessage: "Select or inspect a scenario first before triggering an operator action.",
+        passengerMessage: "No scenario selected.",
+        category: "validation",
+        isRetryable: false,
+        isIdempotencyConflict: false,
+      });
       return;
     }
     if (!operatorNote.trim()) {
-      setOpsError("Operator audit note is required.");
+      setOpsError({
+        title: "Audit Note Required",
+        userMessage: "Enter a non-PII operator review note before recording an acknowledgement.",
+        passengerMessage: "Audit note required.",
+        category: "validation",
+        isRetryable: false,
+        isIdempotencyConflict: false,
+      });
       return;
     }
     setOpsError(null);
@@ -174,182 +219,154 @@ export function OperationsCommandPage({
           `Reopened FAILED scenario -> ACCEPTED with recovery event_id ${res.recovery_event_id ?? "UNKNOWN"}.`
         );
       } else {
-        setActionResultMessage(`Acknowledgement recorded at ${formatUtcToIstLabel(res.acknowledged_at)}.`);
+        setActionResultMessage(
+          `Acknowledgement recorded at ${formatUtcToIstLabel(res.acknowledged_at)}.`
+        );
       }
       await Promise.all([onSelectScenario(activeScenario.scenario_id), loadOperatorOverview()]);
     } catch (err) {
-      setOpsError(err instanceof Error ? err.message : "Operator action failed.");
+      setOpsError(translateApiError(err));
     } finally {
       setIsSubmittingAction(false);
     }
   }
 
   return (
-    <div className="rf-stack" aria-label="Operations Command Center">
-      <section className="rf-card" aria-label="Operator Cognito Authentication">
-        <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.65rem" }}>
-          <h2 style={{ margin: 0, fontSize: "1.05rem" }}>
-            Operations Command — Cognito JWT Operator Gate ({cognitoSummary.region})
-          </h2>
-          <StatusBadge
-            tone={
-              session?.hasOperatorRole ? "safe" : session ? "critical" : "warning"
-            }
-            label={
-              session?.hasOperatorRole
-                ? "AUTHENTICATED: operator GROUP"
-                : session
-                  ? "FORBIDDEN: MISSING operator GROUP"
-                  : "UNAUTHENTICATED (GUEST)"
-            }
-          />
-        </div>
-
-        {!cognitoSummary.configured && (
-          <div className="rf-alert rf-alert--warning" style={{ marginBlockEnd: "0.75rem" }}>
-            <strong>Cognito Env Configuration Pending:</strong> Populate{" "}
-            <code>VITE_RAILFROST_COGNITO_USER_POOL_ID</code> and{" "}
-            <code>VITE_RAILFROST_COGNITO_CLIENT_ID</code> after CloudFormation stack deployment to
-            enable live <code>ALLOW_USER_SRP_AUTH</code> operator sign-in. Tokens are held solely in
-            memory and never stored in <code>localStorage</code>.
-          </div>
-        )}
-
-        {authError && (
-          <div className="rf-alert rf-alert--critical" role="alert" style={{ marginBlockEnd: "0.75rem" }}>
-            {authError}
-          </div>
-        )}
-        {authMessage && (
-          <div className="rf-alert rf-alert--warning" role="status" style={{ marginBlockEnd: "0.75rem" }}>
-            {authMessage}
-          </div>
-        )}
-
-        {!session ? (
-          needsNewPassword ? (
-            <form onSubmit={(e) => void handleCompleteNewPassword(e)}>
-              <div className="rf-form-group">
-                <label htmlFor="rf-cog-new-pass">Set Permanent Operator Password</label>
-                <input
-                  id="rf-cog-new-pass"
-                  type="password"
-                  autoComplete="new-password"
-                  className="rf-input"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  required
-                />
-              </div>
-              <button type="submit" className="rf-btn rf-btn--primary" disabled={isSigningIn}>
-                {isSigningIn ? "Updating Password..." : "Confirm New Password"}
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={(e) => void handleSignIn(e)}>
-              <div className="rf-card-grid">
-                <div className="rf-form-group">
-                  <label htmlFor="rf-cog-user">Operator Username / Email</label>
-                  <input
-                    id="rf-cog-user"
-                    type="text"
-                    autoComplete="username"
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    className="rf-input"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="rf-form-group">
-                  <label htmlFor="rf-cog-pass">Password (SRP Auth)</label>
-                  <div className="rf-row">
-                    <input
-                      id="rf-cog-pass"
-                      type={showPassword ? "text" : "password"}
-                      autoComplete="current-password"
-                      className="rf-input"
-                      style={{ flex: "1 1 180px" }}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      required
-                    />
-                    <button
-                      type="button"
-                      className="rf-btn"
-                      aria-pressed={showPassword}
-                      onClick={() => setShowPassword((prev) => !prev)}
-                    >
-                      {showPassword ? "Hide" : "Show"}
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div className="rf-row">
-                <button
-                  type="submit"
-                  className="rf-btn rf-btn--primary"
-                  disabled={isSigningIn || !cognitoSummary.configured}
-                >
-                  {isSigningIn ? "Signing In via Cognito SRP..." : "Sign In to Operator Command"}
-                </button>
-                <button
-                  type="button"
-                  className="rf-btn"
-                  disabled={isLoadingOps || !apiClient.isConfigured()}
-                  onClick={() => void loadCorridorAndZones()}
-                >
-                  Load Public Corridor & Zone Fixtures (S3)
-                </button>
-              </div>
-            </form>
-          )
-        ) : (
-          <div className="rf-row" style={{ justifyContent: "space-between" }}>
-            <div className="rf-muted" style={{ fontSize: "0.86rem" }}>
-              Auth Flow: <code>{session.authFlow}</code> | Groups:{" "}
-              <code>{session.groups.join(", ") || "none"}</code>
-            </div>
-            <div className="rf-row">
-              {session.hasOperatorRole && (
-                <button
-                  type="button"
-                  className="rf-btn rf-btn--primary"
-                  disabled={isLoadingOps || !apiClient.isConfigured()}
-                  onClick={() => void loadOperatorOverview()}
-                >
-                  {isLoadingOps ? "Refreshing Overview..." : "Refresh Operator Overview"}
-                </button>
-              )}
-              <button type="button" className="rf-btn" onClick={handleSignOut}>
-                Sign Out
-              </button>
-            </div>
-          </div>
-        )}
-
-        {session && !session.hasOperatorRole && (
-          <div className="rf-alert rf-alert--critical" role="alert" style={{ marginBlockStart: "0.75rem" }}>
-            <strong>403 Forbidden (Fail-Closed):</strong> This account is authenticated but lacks
-            membership in the Cognito <code>operator</code> group. Operator overview, replay, and
-            recovery actions are disabled.
-          </div>
-        )}
-      </section>
+    <div className="rf-stack" aria-label="Operations Command Center" aria-busy={isLoadingOps || isSubmittingAction}>
+      <CognitoAuthCard
+        authClient={authClient}
+        session={session}
+        onSessionChange={handleSessionChange}
+        mode="operator"
+        extraUnauthActions={
+          <button
+            type="button"
+            className="rf-btn"
+            disabled={isLoadingOps || !apiClient.isConfigured()}
+            onClick={() => void loadCorridorAndZones()}
+          >
+            Load Public Corridor &amp; Zone Fixtures (S3)
+          </button>
+        }
+        extraAuthActions={
+          isOperatorAuthorized ? (
+            <button
+              type="button"
+              className="rf-btn rf-btn--primary"
+              disabled={isLoadingOps || !apiClient.isConfigured()}
+              onClick={() => void loadOperatorOverview()}
+            >
+              {isLoadingOps ? "Refreshing Overview..." : "Refresh Operator Overview"}
+            </button>
+          ) : null
+        }
+      />
 
       {opsError && (
         <div className="rf-alert rf-alert--critical" role="alert">
-          {opsError}
+          <div>
+            <strong>{opsError.title}:</strong> {opsError.userMessage}
+          </div>
+          {opsError.technicalSummary && (
+            <details className="rf-details" style={{ marginBlockStart: "0.45rem" }}>
+              <summary>Technical Error Details</summary>
+              <div className="rf-details-body rf-mono" style={{ fontSize: "0.8rem" }}>
+                {opsError.technicalSummary}
+              </div>
+            </details>
+          )}
         </div>
       )}
 
-      {session?.hasOperatorRole && overview && (
+      {isOperatorAuthorized && networkState && (
+        <NetworkControlBoard
+          networkState={networkState}
+          onAdvanceClock={handleAdvanceClock}
+          showOperatorDetails={true}
+        />
+      )}
+
+      {onSubmitScenario && (
+        <ScenarioLabForm
+          awsConfigured={awsConfigured}
+          isAuthenticated={isOperatorAuthorized}
+          isUnauthorizedSession={Boolean(session && !isOperatorAuthorized)}
+          isSubmitting={isSubmitting}
+          idempotencyConflictTrigger={conflictTrigger}
+          onSubmit={onSubmitScenario}
+        />
+      )}
+
+      {/* Autonomous Simulation 5-Engine Execution & Alert Gate Summary (RAILFROST 3.0) */}
+      {isOperatorAuthorized && activeSimulationRun && activeSimulationRun.cycles.length > 0 && (
+        <section className="rf-card" aria-label="Autonomous Cycle Engine Evidence">
+          <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.65rem" }}>
+            <div>
+              <h3 style={{ margin: 0 }}>
+                Autonomous Cycle Engines &amp; Alert Gate ({activeSimulationRun.meta.run_id})
+              </h3>
+              <p className="rf-muted" style={{ margin: "0.15rem 0 0", fontSize: "0.82rem" }}>
+                All 5 pure engines execute in strict sequence (FOGCAST &rarr; FOGBRIDGE &rarr; PLATFORMFLOW
+                &rarr; JOURNEYGUARD &rarr; ALERT_GATE) every cycle.
+              </p>
+            </div>
+            <StatusBadge
+              tone={toneForStatus(activeSimulationRun.meta.state)}
+              label={`${activeSimulationRun.meta.state} · Cycle ${activeSimulationRun.meta.current_cycle}/${activeSimulationRun.meta.max_cycles}`}
+            />
+          </div>
+          <div className="rf-table-wrap" tabIndex={0}>
+            <table className="rf-table">
+              <thead>
+                <tr>
+                  <th scope="col">Cycle</th>
+                  <th scope="col">Template</th>
+                  <th scope="col">FOGBRIDGE</th>
+                  <th scope="col">JOURNEYGUARD</th>
+                  <th scope="col">ALERT GATE Decision</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeSimulationRun.cycles.map((cyc) => {
+                  const fb = cyc.artifacts["ENGINE#FOGBRIDGE"]?.result as Record<string, unknown> | undefined;
+                  const jg = cyc.artifacts["ENGINE#JOURNEYGUARD"]?.result as Record<string, unknown> | undefined;
+                  const ag = cyc.artifacts["ENGINE#ALERT_GATE"]?.result as Record<string, unknown> | undefined;
+                  return (
+                    <tr key={cyc.cycle_index}>
+                      <th scope="row">Cycle {cyc.cycle_index}</th>
+                      <td className="rf-mono">{cyc.artifacts.STATE?.plan.template_id ?? "UNKNOWN"}</td>
+                      <td>{formatUnknownSafe(fb?.risk_band)}</td>
+                      <td>{formatUnknownSafe(jg?.route_status)}</td>
+                      <td>
+                        <StatusBadge
+                          tone={toneForStatus(String(ag?.decision ?? "UNKNOWN"))}
+                          label={formatUnknownSafe(ag?.decision)}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Prioritized Active Scenario Intelligence, Engines, Alert Gate & Expandable Diagnostics */}
+      <OperatorIntelligencePanel
+        scenario={activeScenario}
+        disruptionContext={disruptionContext}
+        telemetry={telemetry}
+        awsConfigured={apiClient.isConfigured()}
+        isPolling={isPolling}
+        defaultOpenEngines={false}
+      />
+
+      {isOperatorAuthorized && overview && (
         <>
-          <section className="rf-card" aria-label="DLQ Exhaustion and Retry Monitor">
+          <section className="rf-card" aria-label="DLQ Exhaustion and Scenario History">
             <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.75rem" }}>
-              <h3 style={{ margin: 0 }}>Operator Overview & DLQ Exhaustion Status</h3>
+              <h3 style={{ margin: 0 }}>Scenario History &amp; DLQ Exhaustion Monitor</h3>
               <div className="rf-row">
                 <StatusBadge tone="cyan" label={`TOTAL: ${overview.count}`} />
                 <StatusBadge
@@ -372,7 +389,13 @@ export function OperationsCommandPage({
             </div>
 
             {overview.dlq_status.dlq_exhausted_scenarios.length > 0 && (
-              <div tabIndex={0} role="region" aria-labelledby="dlq-table-caption" className="rf-table-wrap" style={{ marginBlockEnd: "0.85rem" }}>
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby="dlq-table-caption"
+                className="rf-table-wrap"
+                style={{ marginBlockEnd: "0.85rem" }}
+              >
                 <table className="rf-table">
                   <caption id="dlq-table-caption">
                     Dead-Letter Queue Exhaustion Archive (DynamoDB INDEX#DLQ)
@@ -392,10 +415,19 @@ export function OperationsCommandPage({
                         <th scope="row" className="rf-mono">
                           {entry.scenario_id}
                         </th>
-                        <td className="rf-mono">{entry.event_id}</td>
-                        <td className="rf-mono">{entry.receive_count}</td>
-                        <td className="rf-mono">{entry.reason_code}</td>
-                        <td>{formatUtcToIstLabel(entry.archived_at)}</td>
+                        <td data-label="Event ID" className="rf-mono">
+                          {entry.event_id}
+                        </td>
+                        <td data-label="Receives" className="rf-mono">
+                          {entry.receive_count}
+                        </td>
+                        <td data-label="Reason Code" className="rf-mono">
+                          {entry.reason_code}
+                          {entry.dlq_origin ? ` (${entry.dlq_origin})` : ""}
+                        </td>
+                        <td data-label="Archived (IST)">
+                          {formatUtcToIstLabel(entry.archived_at)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -403,57 +435,69 @@ export function OperationsCommandPage({
               </div>
             )}
 
-            <div tabIndex={0} role="region" aria-labelledby="ops-scenarios-caption" className="rf-table-wrap">
-              <table className="rf-table">
-                <caption id="ops-scenarios-caption">
-                  Corridor Scenario Ledger (Zero-Scan DynamoDB INDEX#SCENARIOS Query)
-                </caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Scenario ID</th>
-                    <th scope="col">State</th>
-                    <th scope="col">Freshness</th>
-                    <th scope="col">Alert Gate</th>
-                    <th scope="col">Error / Retries</th>
-                    <th scope="col">Updated (IST)</th>
-                    <th scope="col">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {overview.scenarios.map((item) => (
-                    <tr key={item.scenario_id}>
-                      <th scope="row" className="rf-mono">
-                        {item.scenario_id}
-                      </th>
-                      <td>
-                        <StatusBadge tone={toneForStatus(item.state)} label={item.state} />
-                      </td>
-                      <td>
-                        <StatusBadge
-                          tone={toneForStatus(item.freshness_status)}
-                          label={item.freshness_status}
-                        />
-                      </td>
-                      <td>{item.alert_gate_decision ?? "PENDING"}</td>
-                      <td className="rf-mono">
-                        {item.failure_reason_code ?? item.last_error_code ?? "-"}
-                        {item.retry_count !== undefined ? ` (rcv ${item.retry_count})` : ""}
-                      </td>
-                      <td>{formatUtcToIstLabel(item.updated_at)}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className="rf-btn"
-                          onClick={() => void onSelectScenario(item.scenario_id)}
-                        >
-                          Inspect {item.scenario_id}
-                        </button>
-                      </td>
+            {overview.scenarios.length === 0 ? (
+              <div className="rf-alert">
+                <strong>No Scenarios Recorded Yet:</strong> Submitted scenarios appear in this ledger
+                with lifecycle state, freshness, Alert Gate decision, and inspection controls.
+              </div>
+            ) : (
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby="ops-scenarios-caption"
+                className="rf-table-wrap"
+              >
+                <table className="rf-table">
+                  <caption id="ops-scenarios-caption">
+                    Corridor Scenario Ledger (Zero-Scan DynamoDB INDEX#SCENARIOS Query)
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Scenario ID</th>
+                      <th scope="col">State</th>
+                      <th scope="col">Freshness</th>
+                      <th scope="col">Alert Gate</th>
+                      <th scope="col">Error / Retries</th>
+                      <th scope="col">Updated (IST)</th>
+                      <th scope="col">Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {overview.scenarios.map((item) => (
+                      <tr key={item.scenario_id}>
+                        <th scope="row" className="rf-mono">
+                          {item.scenario_id}
+                        </th>
+                        <td data-label="State">
+                          <StatusBadge tone={toneForStatus(item.state)} label={item.state} />
+                        </td>
+                        <td data-label="Freshness">
+                          <StatusBadge
+                            tone={toneForStatus(item.freshness_status)}
+                            label={item.freshness_status}
+                          />
+                        </td>
+                        <td data-label="Alert Gate">{item.alert_gate_decision ?? "PENDING"}</td>
+                        <td data-label="Error / Retries" className="rf-mono">
+                          {item.failure_reason_code ?? item.last_error_code ?? "-"}
+                          {item.retry_count !== undefined ? ` (rcv ${item.retry_count})` : ""}
+                        </td>
+                        <td data-label="Updated (IST)">{formatUtcToIstLabel(item.updated_at)}</td>
+                        <td data-label="Action">
+                          <button
+                            type="button"
+                            className="rf-btn"
+                            onClick={() => void onSelectScenario(item.scenario_id)}
+                          >
+                            Inspect {item.scenario_id}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           <section className="rf-card" aria-label="Controlled Operator Actions">
@@ -463,7 +507,7 @@ export function OperationsCommandPage({
             </h3>
             <p className="rf-muted" style={{ marginBlockStart: 0, fontSize: "0.85rem" }}>
               Requires Cognito <code>operator</code> JWT. Duplicate replay preserves the exact
-              original <code>event_id</code> for Powertools idempotency proof; failed-scenario
+              original <code>event_id</code> for Powertools idempotency verification; failed-scenario
               recovery requires <code>state === &quot;FAILED&quot;</code> and mints a fresh recovery{" "}
               <code>event_id</code>.
             </p>
@@ -512,30 +556,46 @@ export function OperationsCommandPage({
             </div>
 
             {actionResultMessage && (
-              <div className="rf-alert rf-alert--safe" role="status" style={{ marginBlockStart: "0.75rem" }}>
+              <div
+                className="rf-alert rf-alert--safe"
+                role="status"
+                style={{ marginBlockStart: "0.75rem" }}
+              >
                 {actionResultMessage}
               </div>
             )}
           </section>
 
-          <ProvenanceBanner
-            provenance={overview.provenance}
-            awsConnected={apiClient.isConfigured()}
-            title="Operations Overview Provenance"
-          />
+          <details className="rf-details">
+            <summary>Operations Overview Provenance &amp; Input Hash</summary>
+            <div className="rf-details-body">
+              <ProvenanceBanner
+                provenance={overview.provenance}
+                awsConnected={apiClient.isConfigured()}
+                title="Operations Overview Provenance"
+              />
+            </div>
+          </details>
         </>
       )}
 
       {(corridor || stationZones) && (
         <section className="rf-card" aria-label="S3 Corridor and Station Zones">
           <h3 style={{ marginBlockEnd: "0.5rem" }}>
-            Authoritative Private S3 Fixtures — {corridor?.corridor_name ?? stationZones?.station_id}
+            Authoritative Private S3 Fixtures —{" "}
+            {corridor?.corridor_name ?? stationZones?.station_id}
           </h3>
           {stationZones && (
-            <div tabIndex={0} role="region" aria-labelledby="s3-zones-caption" className="rf-table-wrap">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-labelledby="s3-zones-caption"
+              className="rf-table-wrap"
+            >
               <table className="rf-table">
                 <caption id="s3-zones-caption">
-                  {stationZones.station_name} ({stationZones.station_id}) Configured Capacities &amp; Baselines
+                  {stationZones.station_name} ({stationZones.station_id}) Configured Capacities &amp;
+                  Baselines
                 </caption>
                 <thead>
                   <tr>
@@ -546,32 +606,32 @@ export function OperationsCommandPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {stationZones.zones.map((z) => (
-                    <tr key={z.zone_id}>
-                      <th scope="row" className="rf-mono">
-                        {z.zone_id}
-                      </th>
-                      <td>
-                        <StatusBadge
-                          tone={z.configured_capacity === "UNKNOWN" ? "unknown" : "neutral"}
-                          label={String(z.configured_capacity)}
-                        />
-                      </td>
-                      <td>
-                        <StatusBadge
-                          tone={
-                            !z.baseline || z.baseline.occupancy_baseline === "UNKNOWN"
-                              ? "unknown"
-                              : "neutral"
-                          }
-                          label={
-                            z.baseline ? String(z.baseline.occupancy_baseline) : "UNKNOWN"
-                          }
-                        />
-                      </td>
-                      <td>{z.capacity_source}</td>
-                    </tr>
-                  ))}
+                  {stationZones.zones.map((z) => {
+                    const capLabel = formatUnknownSafe(z.configured_capacity, "UNKNOWN");
+                    const baseLabel = formatUnknownSafe(z.baseline?.occupancy_baseline, "UNKNOWN");
+                    return (
+                      <tr key={z.zone_id}>
+                        <th scope="row" className="rf-mono">
+                          {z.zone_id}
+                        </th>
+                        <td data-label="Configured Capacity">
+                          <StatusBadge
+                            tone={capLabel === "UNKNOWN" ? "unknown" : "neutral"}
+                            label={capLabel}
+                          />
+                        </td>
+                        <td data-label="Baseline Occupancy">
+                          <StatusBadge
+                            tone={baseLabel === "UNKNOWN" ? "unknown" : "neutral"}
+                            label={baseLabel}
+                          />
+                        </td>
+                        <td data-label="Capacity Source">
+                          {formatUnknownSafe(z.capacity_source, "NOT AVAILABLE")}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

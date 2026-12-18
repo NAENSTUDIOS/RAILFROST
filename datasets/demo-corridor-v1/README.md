@@ -25,14 +25,14 @@
 
 ## Private S3 Deployment Object Layout (Post-Approval)
 
-During approved AWS deployment, upload all five JSON dataset files verbatim under the version prefix matching `DatasetVersion`:
+During approved AWS deployment, resolve the actual CloudFormation-generated fixtures bucket name from the stack output `PlannedFixturesBucketName` (`aws cloudformation describe-stacks --stack-name railfrost-demo --query "Stacks[0].Outputs[?OutputKey=='PlannedFixturesBucketName'].OutputValue" --output text --profile nasir-admin --region ap-south-1`) and upload all five JSON dataset files verbatim under the `demo-corridor-v1/` prefix:
 
 ```text
-s3://<RailfrostFixturesBucket>/demo-corridor-v1/dataset_metadata.json
-s3://<RailfrostFixturesBucket>/demo-corridor-v1/stations.json
-s3://<RailfrostFixturesBucket>/demo-corridor-v1/services.json
-s3://<RailfrostFixturesBucket>/demo-corridor-v1/station_graphs.json
-s3://<RailfrostFixturesBucket>/demo-corridor-v1/baseline_counts.json
+s3://<PlannedFixturesBucketName>/demo-corridor-v1/dataset_metadata.json
+s3://<PlannedFixturesBucketName>/demo-corridor-v1/stations.json
+s3://<PlannedFixturesBucketName>/demo-corridor-v1/services.json
+s3://<PlannedFixturesBucketName>/demo-corridor-v1/station_graphs.json
+s3://<PlannedFixturesBucketName>/demo-corridor-v1/baseline_counts.json
 ```
 
 In AWS Lambda execution, `S3FixtureRepository` reads strictly from private S3 via TLS and never falls back to local repository files.
