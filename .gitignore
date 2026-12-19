@@ -53,3 +53,4 @@ Thumbs.db
 .idea/
 *.bak
 frontend/dist-release.zip
+backend/src/railfrost/data/hmrl_gtfs_reference.zip
