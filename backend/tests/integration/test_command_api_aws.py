@@ -666,6 +666,116 @@ class TestCommandApiLambda(unittest.TestCase):
         self.assertNotIn("SECRET_DB_CONNECTION_STRING_XYZ", res["body"])
         self.assertEqual(json.loads(res["body"])["error"]["code"], "INTERNAL_ERROR")
 
+    def test_post_scenarios_synthetic_disruption_generator_publishes_and_replays_idempotently(self) -> None:
+        published = []
+        orig_publish = self.runtime.publisher.publish_scenario_requested
+        def _spy_publish(evt):
+            published.append(evt)
+            return orig_publish(evt)
+        self.runtime.publisher.publish_scenario_requested = _spy_publish
+
+        payload = {
+            "corridor_id": "DEMO-FOG-CORRIDOR-1",
+            "dataset_version": "demo-corridor-v1",
+            "synthetic_disruption_request": {
+                "scenario_seed": "winter-fog-01",
+                "service_date": "2026-12-20",
+                "disruption_types": ["FOG", "SIGNAL_FAULT"],
+                "severity": "CASCADING",
+            },
+        }
+        headers = {"content-type": "application/json", "idempotency-key": "idem-synth-gen-001"}
+        event = {
+            "version": "2.0",
+            "routeKey": "POST /v1/scenarios",
+            "rawPath": "/v1/scenarios",
+            "headers": headers,
+            "body": json.dumps(payload),
+            "requestContext": {
+                "http": {"method": "POST", "path": "/v1/scenarios"},
+                "authorizer": {"jwt": {"claims": {"sub": "op-1", "cognito:groups": ["operator"], "cognito:username": self.runtime.expected_operator_username, "username": self.runtime.expected_operator_username, "client_id": self.runtime.expected_operator_client_id, "aud": self.runtime.expected_operator_client_id, "token_use": "access"}}},
+            },
+            "isBase64Encoded": False,
+        }
+        resp1 = lambda_handler(event, FakeLambdaContext(), runtime=self.runtime)
+        self.assertEqual(resp1["statusCode"], 202)
+        body1 = json.loads(resp1["body"])
+        self.assertEqual(body1["provenance"]["data_mode"], "SIMULATED")
+        self.assertEqual(len(published), 1)
+
+        resp2 = lambda_handler(event, FakeLambdaContext(), runtime=self.runtime)
+        self.assertEqual(resp2["statusCode"], 202)
+        body2 = json.loads(resp2["body"])
+        self.assertTrue(body2.get("idempotent_replay"))
+        self.assertEqual(body2["scenario_id"], body1["scenario_id"])
+        self.assertEqual(len(published), 1)
+
+    def test_post_scenarios_synthetic_disruption_rejects_invalid_input(self) -> None:
+        published = []
+        orig_publish = self.runtime.publisher.publish_scenario_requested
+        def _spy_publish(evt):
+            published.append(evt)
+            return orig_publish(evt)
+        self.runtime.publisher.publish_scenario_requested = _spy_publish
+
+        payload = {
+            "corridor_id": "DEMO-FOG-CORRIDOR-1",
+            "dataset_version": "demo-corridor-v1",
+            "synthetic_disruption_request": {
+                "scenario_seed": "",
+                "service_date": "2026-12-20",
+                "disruption_types": ["FOG"],
+                "severity": "INVALID_SEV",
+            },
+        }
+        event = {
+            "version": "2.0",
+            "routeKey": "POST /v1/scenarios",
+            "rawPath": "/v1/scenarios",
+            "headers": {"content-type": "application/json"},
+            "body": json.dumps(payload),
+            "requestContext": {
+                "http": {"method": "POST", "path": "/v1/scenarios"},
+                "authorizer": {"jwt": {"claims": {"sub": "op-1", "cognito:groups": ["operator"], "cognito:username": self.runtime.expected_operator_username, "username": self.runtime.expected_operator_username, "client_id": self.runtime.expected_operator_client_id, "aud": self.runtime.expected_operator_client_id, "token_use": "access"}}},
+            },
+            "isBase64Encoded": False,
+        }
+        resp = lambda_handler(event, FakeLambdaContext(), runtime=self.runtime)
+        self.assertEqual(resp["statusCode"], 400)
+        self.assertEqual(len(published), 0)
+
+    def test_post_scenarios_synthetic_disruption_handles_eventbridge_failure(self) -> None:
+        from railfrost.api.lambda_handler import EventPublishError
+
+        def _fail_publish(_evt):
+            raise EventPublishError("EVENTBRIDGE_PARTIAL_FAILURE", "Simulated EventBridge put_events failure")
+
+        self.runtime.publisher.publish_scenario_requested = _fail_publish
+        payload = {
+            "corridor_id": "DEMO-FOG-CORRIDOR-1",
+            "dataset_version": "demo-corridor-v1",
+            "synthetic_disruption_request": {
+                "scenario_seed": "eb-fail-seed-01",
+                "service_date": "2026-12-20",
+                "disruption_types": ["FOG"],
+                "severity": "MODERATE",
+            },
+        }
+        event = {
+            "version": "2.0",
+            "routeKey": "POST /v1/scenarios",
+            "rawPath": "/v1/scenarios",
+            "headers": {"content-type": "application/json"},
+            "body": json.dumps(payload),
+            "requestContext": {
+                "http": {"method": "POST", "path": "/v1/scenarios"},
+                "authorizer": {"jwt": {"claims": {"sub": "op-1", "cognito:groups": ["operator"], "cognito:username": self.runtime.expected_operator_username, "username": self.runtime.expected_operator_username, "client_id": self.runtime.expected_operator_client_id, "aud": self.runtime.expected_operator_client_id, "token_use": "access"}}},
+            },
+            "isBase64Encoded": False,
+        }
+        resp = lambda_handler(event, FakeLambdaContext(), runtime=self.runtime)
+        self.assertGreaterEqual(resp["statusCode"], 500)
+
 
 if __name__ == "__main__":
     unittest.main()

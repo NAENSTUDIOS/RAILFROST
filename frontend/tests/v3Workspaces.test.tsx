@@ -275,7 +275,7 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
     render(<App apiClient={api} authClient={mockAuth} />);
 
     // Open Simulation Studio -> strictly ZERO email/password inputs!
-    fireEvent.click(screen.getByRole("button", { name: "Simulation Studio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Digital Twin / Optimisation" }));
     expect(screen.queryByLabelText(/email|password/i)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/Command Center Access Code/i)).toBeInTheDocument();
 
@@ -295,7 +295,7 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
     expect(document.body.textContent).not.toMatch(/\b(undefined|NaN)\b/);
 
     // Switch to AI Intelligence -> already unlocked with shared operator session!
-    fireEvent.click(screen.getByRole("button", { name: "AI Intelligence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Autonomous Intelligence" }));
     await waitFor(() => {
       expect(screen.getByText(/rf-delay-gbdt-v3\.0\.1/i)).toBeInTheDocument();
     });
@@ -340,7 +340,7 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
     const api = new RailfrostApiClient({ baseUrl: "https://api.railfrost.invalid", fetchImpl: mockFetch });
     render(<App apiClient={api} passengerAuthClient={mockPaxAuth} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Passenger Mobile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Passenger Dashboard" }));
 
     // 1. Register Passenger account & verify code
     fireEvent.click(screen.getByRole("button", { name: "Create Passenger Account" }));
@@ -400,7 +400,8 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
     }
 
     // Locked AI Intelligence & Simulation Studio views must ALSO withhold internal simulation config before unlock
-    for (const tabName of ["AI Intelligence", "Simulation Studio"] as const) {
+    fireEvent.click(screen.getByRole("button", { name: "Command Center" }));
+    for (const tabName of ["Autonomous Intelligence", "Digital Twin / Optimisation"] as const) {
       fireEvent.click(screen.getByRole("button", { name: tabName }));
       const lockedText = document.body.textContent ?? "";
       for (const forbidden of forbiddenPublicAndPassenger) {
@@ -563,7 +564,7 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
     render(<App apiClient={api} authClient={mockOpAuth} passengerAuthClient={mockPaxAuth} />);
 
     // 1. Unlock Simulation Studio & verify Pause -> Resume controls
-    fireEvent.click(screen.getByRole("button", { name: "Simulation Studio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Digital Twin / Optimisation" }));
     fireEvent.change(screen.getByLabelText(/Command Center Access Code/i), {
       target: { value: "ABCD-EFGH-IJKL-MNOP-1234-5678-90AB-CDEF" },
     });
@@ -584,7 +585,7 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
     });
 
     // 2. AI Intelligence displays DYNAMIC_COMPOSED & REJECTED_NO_GAIN cleanly without undefined/NaN
-    fireEvent.click(screen.getByRole("button", { name: "AI Intelligence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Autonomous Intelligence" }));
     await waitFor(() => {
       expect(screen.getAllByText(/DYNAMIC_COMPOSED/i).length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText(/REJECTED_NO_GAIN/i)).toBeInTheDocument();
@@ -592,7 +593,7 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
     expect(document.body.textContent).not.toMatch(/\b(undefined|NaN)\b/);
 
     // 3. Passenger Mobile -> Forgot Password recovery flow
-    fireEvent.click(screen.getByRole("button", { name: "Passenger Mobile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Passenger Dashboard" }));
     fireEvent.click(screen.getByRole("button", { name: /Forgot Password/i }));
     fireEvent.change(screen.getByLabelText(/Recovery Email/i), {
       target: { value: "reset@example.com" },
@@ -685,7 +686,7 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
     const api = new RailfrostApiClient({ baseUrl: "https://api.railfrost.invalid", fetchImpl: mockFetch });
     render(<App apiClient={api} authClient={mockOpAuth} pollIntervalMs={10} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Simulation Studio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Digital Twin / Optimisation" }));
     fireEvent.change(screen.getByLabelText(/Command Center Access Code/i), {
       target: { value: "ABCD-EFGH-IJKL-MNOP-1234-5678-90AB-CDEF" },
     });
@@ -715,6 +716,7 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
 
     // Default theme is light
     expect(document.documentElement.dataset.theme).toBe("light");
+    fireEvent.click(screen.getByRole("button", { name: "Passenger Impact" }));
     expect(screen.getByText(/Sanitized Operational Overview/i)).toBeInTheDocument();
     expect(screen.queryByLabelText(/Command Center Access Code/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Run Scenario via AWS Pipeline/i })).not.toBeInTheDocument();
@@ -777,7 +779,7 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
     const api = new RailfrostApiClient({ baseUrl: "https://api.railfrost.invalid", fetchImpl: mockFetch });
     render(<App apiClient={api} passengerAuthClient={mockPaxAuth} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Passenger Mobile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Passenger Dashboard" }));
     fireEvent.change(screen.getByLabelText(/Passenger Email/i), { target: { value: "acc@example.com" } });
     fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "PaxValid#2026!" } });
     fireEvent.click(screen.getByRole("button", { name: /Sign In to Passenger Portal/i }));
@@ -872,7 +874,7 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
     const api = new RailfrostApiClient({ baseUrl: "https://api.railfrost.invalid", fetchImpl: mockFetch });
     render(<App apiClient={api} authClient={mockOpAuth} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Simulation Studio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Digital Twin / Optimisation" }));
     fireEvent.change(screen.getByLabelText(/Command Center Access Code/i), {
       target: { value: "ABCD-EFGH-IJKL-MNOP-1234-5678-90AB-CDEF" },
     });

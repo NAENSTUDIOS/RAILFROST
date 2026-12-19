@@ -451,7 +451,7 @@ describe("Idempotency-Key lifecycle, 409 conflict recovery & single error surfac
 
     render(<App apiClient={api} authClient={auth} pollIntervalMs={10_000} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    fireEvent.click(screen.getByRole("button", { name: "Command Center" }));
     fireEvent.change(screen.getByLabelText(/Command Center Access Code/i), {
       target: { value: "AAAA-BBBB-CCCC-DDDD-1111-2222-3333-4444" },
     });
@@ -491,7 +491,7 @@ describe("Idempotency-Key lifecycle, 409 conflict recovery & single error surfac
     expect(seenKeys).toHaveLength(4); // Strictly zero automatic retry after 409
 
     // Clicking Passenger Mobile renders ONLY 1 friendly non-technical alert (no duplicate top banner)
-    fireEvent.click(screen.getByRole("button", { name: "Passenger Mobile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Passenger Dashboard" }));
     const mobileAlerts = screen.getAllByRole("alert");
     expect(mobileAlerts).toHaveLength(1);
     expect(mobileAlerts[0]).not.toHaveTextContent(/409/);

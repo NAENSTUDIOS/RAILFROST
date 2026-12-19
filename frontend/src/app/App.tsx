@@ -53,7 +53,39 @@ export function App({
     [injectedPaxAuth]
   );
 
-  const [viewMode, setViewMode] = useState<ViewMode>("split");
+  type TeamSection =
+    | "overview"
+    | "network"
+    | "intelligence"
+    | "twin"
+    | "impact"
+    | "facilities"
+    | "audit"
+    | "settings";
+  const [viewMode, setViewMode] = useState<ViewMode>("operations");
+  const [teamSection, setTeamSection] = useState<TeamSection>("overview");
+  const [showSplitDemo, setShowSplitDemo] = useState(false);
+  const [selectedStationId, setSelectedStationId] = useState("NDLS");
+  const [facilitiesData, setFacilitiesData] = useState<Record<string, unknown> | null>(null);
+  const [facilitiesLoading, setFacilitiesLoading] = useState(false);
+  const [facilitiesError, setFacilitiesError] = useState<string | null>(null);
+
+  const loadStationFacilities = async (stationId: string) => {
+    setSelectedStationId(stationId);
+    setFacilitiesLoading(true);
+    setFacilitiesError(null);
+    try {
+      const base = (import.meta.env.VITE_API_BASE_URL || "https://zz4srbb37j.execute-api.ap-south-1.amazonaws.com").replace(/\/$/, "");
+      const res = await fetch(`${base}/v1/stations/${encodeURIComponent(stationId)}/facilities`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as Record<string, unknown>;
+      setFacilitiesData(data);
+    } catch (err) {
+      setFacilitiesError(err instanceof Error ? err.message : "Failed to load facilities");
+    } finally {
+      setFacilitiesLoading(false);
+    }
+  };
   const [operatorSession, setOperatorSession] = useState<OperatorSession | null>(null);
   const [passengerSession, setPassengerSession] = useState<PassengerSession | null>(null);
   const [activeScenario, setActiveScenario] = useState<ScenarioStatusResponse | null>(null);
@@ -319,16 +351,19 @@ export function App({
           </div>
 
           <div className="rf-header-actions">
-            <nav aria-label="Application view modes">
+            <nav aria-label="Primary dashboard switcher">
               <ul className="rf-nav-list">
                 <li>
                   <button
                     type="button"
-                    className={`rf-btn ${viewMode === "split" ? "rf-btn--active" : ""}`}
-                    aria-current={viewMode === "split" ? "page" : undefined}
-                    onClick={() => setViewMode("split")}
+                    className={`rf-btn ${viewMode !== "passenger" ? "rf-btn--active" : ""}`}
+                    aria-current={viewMode !== "passenger" ? "page" : undefined}
+                    onClick={() => {
+                      setViewMode("operations");
+                      setTeamSection("overview");
+                    }}
                   >
-                    Split Live Demo
+                    Command Center
                   </button>
                 </li>
                 <li>
@@ -338,37 +373,7 @@ export function App({
                     aria-current={viewMode === "passenger" ? "page" : undefined}
                     onClick={() => setViewMode("passenger")}
                   >
-                    Passenger Mobile
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    className={`rf-btn ${viewMode === "operations" ? "rf-btn--active" : ""}`}
-                    aria-current={viewMode === "operations" ? "page" : undefined}
-                    onClick={() => setViewMode("operations")}
-                  >
-                    Operations Command
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    className={`rf-btn ${viewMode === "ai" ? "rf-btn--active" : ""}`}
-                    aria-current={viewMode === "ai" ? "page" : undefined}
-                    onClick={() => setViewMode("ai")}
-                  >
-                    AI Intelligence
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    className={`rf-btn ${viewMode === "studio" ? "rf-btn--active" : ""}`}
-                    aria-current={viewMode === "studio" ? "page" : undefined}
-                    onClick={() => setViewMode("studio")}
-                  >
-                    Simulation Studio
+                    Passenger Dashboard
                   </button>
                 </li>
               </ul>
@@ -387,20 +392,40 @@ export function App({
         <main id="rf-main" tabIndex={-1} className="rf-stack">
           {viewMode !== "passenger" && (
             <nav aria-label="Railway Team Dashboard sections" className="rf-status-toolbar">
-              <div className="rf-row" style={{ flexWrap: "wrap", gap: "0.35rem" }}>
-                <button type="button" className="rf-btn" onClick={() => setViewMode("operations")}>Command Overview</button>
-                <button type="button" className="rf-btn" onClick={() => setViewMode("operations")}>Network Operations</button>
-                <button type="button" className="rf-btn" onClick={() => setViewMode("ai")}>Autonomous Intelligence</button>
-                <button type="button" className="rf-btn" onClick={() => setViewMode("studio")}>Digital Twin / Optimisation</button>
-                <button type="button" className="rf-btn" onClick={() => setViewMode("split")}>Passenger Impact</button>
-                <button type="button" className="rf-btn" onClick={() => setViewMode("operations")}>Stations &amp; Facilities</button>
-                <button type="button" className="rf-btn" onClick={() => setViewMode("ai")}>Evidence / Approvals / Audit</button>
-                <button type="button" className="rf-btn" onClick={() => setViewMode("studio")}>Data Sources &amp; Settings</button>
+              <div className="rf-row" style={{ flexWrap: "nowrap", overflowX: "auto", gap: "0.35rem", width: "100%" }}>
+                {(
+                  [
+                    ["overview", "Command Overview"],
+                    ["network", "Network Operations"],
+                    ["intelligence", "Autonomous Intelligence"],
+                    ["twin", "Digital Twin / Optimisation"],
+                    ["impact", "Passenger Impact"],
+                    ["facilities", "Stations & Facilities"],
+                    ["audit", "Evidence / Approvals / Audit"],
+                    ["settings", "Data Sources & Settings"],
+                  ] as const
+                ).map(([secId, label]) => (
+                  <button
+                    key={secId}
+                    type="button"
+                    style={{ whiteSpace: "nowrap" }}
+                    className={`rf-btn ${teamSection === secId ? "rf-btn--active" : ""}`}
+                    aria-current={teamSection === secId ? "page" : undefined}
+                    onClick={() => {
+                      setTeamSection(secId);
+                      if (secId === "facilities" && !facilitiesData) {
+                        void loadStationFacilities(selectedStationId);
+                      }
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </nav>
           )}
-          {/* Active scenario quick bar ONLY in authorized operator/studio modes (never leak scenario_id in public Split or Passenger) */}
-          {activeScenario && isOperatorAuthorized && (viewMode === "operations" || viewMode === "studio") && (
+
+          {activeScenario && isOperatorAuthorized && viewMode !== "passenger" && (
             <div className="rf-status-toolbar">
               <div className="rf-row">
                 <StatusBadge
@@ -420,7 +445,6 @@ export function App({
             </div>
           )}
 
-          {/* Render API notice ONCE in Split / Operations (Passenger mode displays passengerError cleanly inside PassengerMobilePage) */}
           {apiError && viewMode !== "passenger" && (
             <div
               className={`rf-alert ${
@@ -444,11 +468,7 @@ export function App({
             </div>
           )}
 
-          {viewMode === "split" && (
-            <PublicSplitDemo scenario={activeScenario} isPolling={isPolling} />
-          )}
-
-          {viewMode === "passenger" && (
+          {viewMode === "passenger" ? (
             <PassengerMobilePage
               scenario={activeScenario}
               isPolling={isPolling}
@@ -459,52 +479,184 @@ export function App({
               passengerSession={passengerSession}
               onPassengerSessionChange={setPassengerSession}
             />
-          )}
+          ) : (
+            <>
+              {teamSection === "overview" && (
+                <section aria-label="Command Overview" className="rf-stack">
+                  <div className="rf-status-toolbar">
+                    <div>
+                      <strong>Command Overview</strong> — Unified Railway Control Room
+                    </div>
+                    <button
+                      type="button"
+                      className={`rf-btn ${showSplitDemo ? "rf-btn--active" : ""}`}
+                      onClick={() => setShowSplitDemo((prev) => !prev)}
+                    >
+                      {showSplitDemo ? "Hide Split Live Demo" : "Open Split Live Demo"}
+                    </button>
+                  </div>
+                  {showSplitDemo && <PublicSplitDemo scenario={activeScenario} isPolling={isPolling} />}
+                  <OperationsCommandPage
+                    apiClient={apiClient}
+                    authClient={authClient}
+                    session={operatorSession}
+                    onSessionChange={handleSessionChange}
+                    activeScenario={activeScenario}
+                    disruptionContext={lastDisruption}
+                    telemetry={telemetry}
+                    isPolling={isPolling}
+                    onSelectScenario={fetchScenarioStatus}
+                    activeSimulationRun={activeSimRun}
+                    awsConfigured={awsConfigured}
+                    isSubmitting={isSubmitting}
+                    conflictTrigger={conflictTrigger}
+                    onSubmitScenario={handleSubmitScenario}
+                  />
+                </section>
+              )}
 
-          {viewMode === "operations" && (
-            <OperationsCommandPage
-              apiClient={apiClient}
-              authClient={authClient}
-              session={operatorSession}
-              onSessionChange={handleSessionChange}
-              activeScenario={activeScenario}
-              disruptionContext={lastDisruption}
-              telemetry={telemetry}
-              isPolling={isPolling}
-              onSelectScenario={fetchScenarioStatus}
-              activeSimulationRun={activeSimRun}
-              awsConfigured={awsConfigured}
-              isSubmitting={isSubmitting}
-              conflictTrigger={conflictTrigger}
-              onSubmitScenario={handleSubmitScenario}
-            />
-          )}
+              {teamSection === "network" && (
+                <section aria-label="Network Operations" className="rf-stack">
+                  <div className="rf-card">
+                    <h2 style={{ marginTop: 0 }}>Network Operations — Corridor Control</h2>
+                    <p className="rf-muted">
+                      Active synthetic corridor: <strong>DEMO-FOG-CORRIDOR-1</strong> (demo-corridor-v1).
+                      Submit controlled disruptions below to propagate delays through EventBridge -&gt; SQS -&gt; Worker Lambda.
+                    </p>
+                  </div>
+                  <OperationsCommandPage
+                    apiClient={apiClient}
+                    authClient={authClient}
+                    session={operatorSession}
+                    onSessionChange={handleSessionChange}
+                    activeScenario={activeScenario}
+                    disruptionContext={lastDisruption}
+                    telemetry={telemetry}
+                    isPolling={isPolling}
+                    onSelectScenario={fetchScenarioStatus}
+                    activeSimulationRun={activeSimRun}
+                    awsConfigured={awsConfigured}
+                    isSubmitting={isSubmitting}
+                    conflictTrigger={conflictTrigger}
+                    onSubmitScenario={handleSubmitScenario}
+                  />
+                </section>
+              )}
 
-          {viewMode === "ai" && (
-            <AiIntelligencePage
-              apiClient={apiClient}
-              authClient={authClient}
-              session={operatorSession}
-              onSessionChange={handleSessionChange}
-              activeRun={activeSimRun}
-              catalog={simCatalog}
-              onRefreshCatalog={refreshSimulationCatalog}
-              onSelectRun={refreshSimulationRun}
-            />
-          )}
+              {teamSection === "intelligence" && (
+                <section aria-label="Autonomous Intelligence" className="rf-stack">
+                  <div className="rf-card">
+                    <h2 style={{ marginTop: 0 }}>Autonomous Intelligence (Advisory Only)</h2>
+                    <p className="rf-muted">
+                      AI risk scoring and recovery recommendations require explicit human operator approval before operational execution.
+                    </p>
+                  </div>
+                  <AiIntelligencePage
+                    apiClient={apiClient}
+                    authClient={authClient}
+                    session={operatorSession}
+                    onSessionChange={handleSessionChange}
+                    activeRun={activeSimRun}
+                    catalog={simCatalog}
+                    onRefreshCatalog={refreshSimulationCatalog}
+                    onSelectRun={refreshSimulationRun}
+                  />
+                </section>
+              )}
 
-          {viewMode === "studio" && (
-            <SimulationStudioPage
-              apiClient={apiClient}
-              authClient={authClient}
-              session={operatorSession}
-              onSessionChange={handleSessionChange}
-              activeRun={activeSimRun}
-              catalog={simCatalog}
-              onRefreshCatalog={refreshSimulationCatalog}
-              onSelectRun={refreshSimulationRun}
-              onRunStarted={handleSimulationStarted}
-            />
+              {teamSection === "twin" && (
+                <section aria-label="Digital Twin / Optimisation" className="rf-stack">
+                  <SimulationStudioPage
+                    apiClient={apiClient}
+                    authClient={authClient}
+                    session={operatorSession}
+                    onSessionChange={handleSessionChange}
+                    activeRun={activeSimRun}
+                    catalog={simCatalog}
+                    onRefreshCatalog={refreshSimulationCatalog}
+                    onSelectRun={refreshSimulationRun}
+                    onRunStarted={handleSimulationStarted}
+                  />
+                </section>
+              )}
+
+              {teamSection === "impact" && (
+                <section aria-label="Passenger Impact" className="rf-stack">
+                  <div className="rf-card">
+                    <h2 style={{ marginTop: 0 }}>Passenger Impact — Live Interlinked View</h2>
+                    <p className="rf-muted">
+                      Side-by-side operational state and traveller transfer risk projection.
+                    </p>
+                  </div>
+                  <PublicSplitDemo scenario={activeScenario} isPolling={isPolling} />
+                </section>
+              )}
+
+              {teamSection === "facilities" && (
+                <section aria-label="Stations & Facilities" className="rf-stack">
+                  <div className="rf-card">
+                    <h2 style={{ marginTop: 0 }}>Stations &amp; Facilities (Live API)</h2>
+                    <p className="rf-muted">
+                      Inspect step-free access, lifts, escalators, ramps, and annex capacity from <code>GET /v1/stations/&#123;stationId&#125;/facilities</code>.
+                    </p>
+                    <div className="rf-row" style={{ gap: "0.5rem", marginBlock: "0.75rem" }}>
+                      {["NDLS", "CNB", "PRYJ", "DDU"].map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          className={`rf-btn ${selectedStationId === st ? "rf-btn--active" : ""}`}
+                          onClick={() => void loadStationFacilities(st)}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                    {facilitiesLoading && <p className="rf-muted">Loading station facilities...</p>}
+                    {facilitiesError && <p role="alert">Facilities error: {facilitiesError}</p>}
+                    {facilitiesData && (
+                      <pre className="rf-mono" style={{ fontSize: "0.82rem", overflowX: "auto" }}>
+                        {JSON.stringify(facilitiesData, null, 2)}
+                      </pre>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {teamSection === "audit" && (
+                <section aria-label="Evidence / Approvals / Audit" className="rf-stack">
+                  <div className="rf-card">
+                    <h2 style={{ marginTop: 0 }}>Evidence, Approvals &amp; Audit Trail</h2>
+                    <p className="rf-muted">
+                      Provenance envelopes and operator sign-off records for active scenarios.
+                    </p>
+                    <pre className="rf-mono" style={{ fontSize: "0.82rem", overflowX: "auto" }}>
+                      {JSON.stringify(
+                        activeScenario?.provenance ?? {
+                          status: "NO_ACTIVE_SCENARIO",
+                          policy: "All operational actions require operator JWT + audit log.",
+                        },
+                        null,
+                        2
+                      )}
+                    </pre>
+                  </div>
+                </section>
+              )}
+
+              {teamSection === "settings" && (
+                <section aria-label="Data Sources & Settings" className="rf-stack">
+                  <div className="rf-card">
+                    <h2 style={{ marginTop: 0 }}>Data Sources &amp; Synthetic Governance</h2>
+                    <ul>
+                      <li><strong>Data Mode:</strong> SYNTHETIC / DEMO_DATA only (no live operational railway feeds)</li>
+                      <li><strong>Active Dataset:</strong> demo-corridor-v1 (GTFS reference purged)</li>
+                      <li><strong>AWS Region:</strong> ap-south-1 (Stack: railfrost-demo)</li>
+                      <li><strong>Auth Isolation:</strong> Separate Cognito pools for Operators (CUSTOM_AUTH) and Passengers</li>
+                    </ul>
+                  </div>
+                </section>
+              )}
+            </>
           )}
         </main>
       </div>

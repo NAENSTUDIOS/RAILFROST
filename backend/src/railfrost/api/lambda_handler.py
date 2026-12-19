@@ -952,6 +952,84 @@ def _build_scenario_context_and_route(
     return context, origin_node_id, destination_node_id
 
 
+
+def _resolve_synthetic_disruption_body(
+    body: dict[str, Any],
+    now_utc: str,
+    runtime: CommandRuntime,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    raw_gen = body.get("synthetic_disruption_request")
+    if raw_gen is None:
+        return body, None
+    if not isinstance(raw_gen, Mapping):
+        raise ContractValidationError(
+            "INVALID_SYNTHETIC_DISRUPTION_REQUEST",
+            "synthetic_disruption_request must be an object.",
+        )
+    if "disruption" in body:
+        raise ContractValidationError(
+            "AMBIGUOUS_DISRUPTION_INPUT",
+            "Provide either 'disruption' or 'synthetic_disruption_request', not both.",
+        )
+
+    from railfrost.network.synthetic_timetable import (
+        SyntheticTimetableError,
+        generate_synthetic_disruption_scenario,
+    )
+
+    corridor_id = str(body.get("corridor_id") or "CORRIDOR-DEMO-01").strip()
+    dataset_version = str(body.get("dataset_version") or "demo-corridor-v1").strip()
+    service_date = str(raw_gen.get("service_date") or now_utc[:10]).strip()
+    scenario_seed = str(raw_gen.get("scenario_seed") or "").strip()
+    disruption_types = raw_gen.get("disruption_types")
+    if not isinstance(disruption_types, list) or not disruption_types:
+        raise ContractValidationError(
+            "INVALID_SYNTHETIC_DISRUPTION_TYPES",
+            "synthetic_disruption_request.disruption_types must be a non-empty list.",
+        )
+    severity = str(raw_gen.get("severity") or "MODERATE").strip()
+
+    try:
+        generated = generate_synthetic_disruption_scenario(
+            scenario_seed=scenario_seed,
+            service_date=service_date,
+            corridor_id=corridor_id,
+            disruption_types=disruption_types,
+            severity=severity,
+            dataset_version=dataset_version,
+        )
+    except SyntheticTimetableError as exc:
+        raise ContractValidationError("INVALID_SYNTHETIC_DISRUPTION", str(exc)) from exc
+
+    severity_map = {
+        "LOW": "LOW",
+        "MODERATE": "MODERATE",
+        "MEDIUM": "MODERATE",
+        "HIGH": "HIGH",
+        "SEVERE": "SEVERE",
+        "CASCADING": "SEVERE",
+    }
+    mapped_severity = severity_map.get(generated["severity"], "MODERATE")
+
+    bundle = runtime.s3_repo.load_dataset_bundle(dataset_version)
+    corridor_payload = bundle.get_corridor_payload(corridor_id)
+    default_station = str(raw_gen.get("origin_station_id") or corridor_payload["stations"][0]["station_id"])
+    default_service = str(raw_gen.get("affected_service_id") or corridor_payload["services"][0]["service_id"])
+
+    merged = dict(body)
+    merged.pop("synthetic_disruption_request", None)
+    merged["corridor_id"] = corridor_id
+    merged["dataset_version"] = dataset_version
+    merged["disruption"] = {
+        "disruption_type": "+".join(generated["disruption_types"]),
+        "severity": mapped_severity,
+        "seed_delay_minutes": int(generated["estimated_delay_minutes"]),
+        "origin_station_id": default_station,
+        "affected_service_id": default_service,
+    }
+    return merged, generated
+
+
 def _handle_post_scenarios(
     event: Mapping[str, Any],
     headers: Mapping[str, str],
@@ -965,6 +1043,11 @@ def _handle_post_scenarios(
     )
     event_id = validate_opaque_id(runtime.id_factory("evt"), field_name="event_id")
 
+    body, generated_disruption = _resolve_synthetic_disruption_body(
+        body=body,
+        now_utc=now_utc,
+        runtime=runtime,
+    )
     context, origin_node_id, destination_node_id = _build_scenario_context_and_route(
         body=body,
         scenario_id=scenario_id,

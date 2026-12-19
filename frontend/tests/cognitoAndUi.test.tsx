@@ -397,7 +397,7 @@ describe("RAILFROST full UI workflows", () => {
 
     render(<App apiClient={api} authClient={auth} pollIntervalMs={50} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    fireEvent.click(screen.getByRole("button", { name: "Command Center" }));
 
     // 1. Anonymous submission blocked visibly with 401 notice (never silently fails)
     expect(
@@ -420,7 +420,7 @@ describe("RAILFROST full UI workflows", () => {
     });
     expect(postCalls).toBe(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    fireEvent.click(screen.getByRole("button", { name: "Command Center" }));
     expect(screen.getByText(/403 Forbidden \(Fail-Closed\)/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Refresh Operator Overview/i })).not.toBeInTheDocument();
 
@@ -503,7 +503,7 @@ describe("RAILFROST full UI workflows", () => {
     });
     const srpAuth = makeMockAuthClient(() => srpToken, "ALLOW_USER_SRP_AUTH");
     render(<App apiClient={srpApi} authClient={srpAuth} pollIntervalMs={50} />);
-    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    fireEvent.click(screen.getByRole("button", { name: "Command Center" }));
     await signInOperatorCode();
     expect(screen.getByText(/403 Forbidden \(Fail-Closed\)/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Run Scenario via AWS Pipeline/i }));
@@ -566,7 +566,7 @@ describe("RAILFROST full UI workflows", () => {
     const auth = makeMockAuthClient(() => operatorToken);
 
     render(<App apiClient={api} authClient={auth} pollIntervalMs={50} />);
-    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    fireEvent.click(screen.getByRole("button", { name: "Command Center" }));
     await signInOperatorCode();
 
     fireEvent.click(screen.getByRole("button", { name: /Run Scenario via AWS Pipeline/i }));
@@ -579,7 +579,7 @@ describe("RAILFROST full UI workflows", () => {
     expect(screen.getAllByText(/AT_RISK/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/ZONE-WAITING-ANNEX/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/bbb{10,}/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole("button", { name: "Passenger Mobile" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Passenger Dashboard" })).toBeInTheDocument();
   });
 
   it("renders STALE suppression warning clearly in Passenger Mobile mode", async () => {
@@ -616,12 +616,12 @@ describe("RAILFROST full UI workflows", () => {
     const auth = makeMockAuthClient(() => operatorToken);
 
     render(<App apiClient={api} authClient={auth} pollIntervalMs={50} />);
-    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    fireEvent.click(screen.getByRole("button", { name: "Command Center" }));
     await signInOperatorCode();
     fireEvent.click(screen.getByRole("button", { name: /Run Scenario via AWS Pipeline/i }));
     await waitFor(() => expect(screen.getAllByText(/SUPPRESS/i).length).toBeGreaterThanOrEqual(1));
 
-    fireEvent.click(screen.getByRole("button", { name: "Passenger Mobile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Passenger Dashboard" }));
     expect(screen.getByText(/Guidance Withheld/i)).toBeInTheDocument();
     expect(screen.getByText(/Outdated timetable data:/i)).toBeInTheDocument();
     expect(screen.queryByText(/\bSUPPRESS\b/)).not.toBeInTheDocument();
@@ -767,7 +767,7 @@ describe("RAILFROST full UI workflows", () => {
     const api = new RailfrostApiClient({ baseUrl: "https://api.railfrost.invalid", fetchImpl: mockFetch });
     render(<App apiClient={api} authClient={mockAuth} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    fireEvent.click(screen.getByRole("button", { name: "Command Center" }));
 
     // Command Center strictly uses Access Code only — zero email/username/password inputs
     expect(screen.queryByLabelText(/Email|Password|Operator Username/i)).not.toBeInTheDocument();
@@ -884,7 +884,7 @@ describe("RAILFROST full UI workflows", () => {
     const auth = makeMockAuthClient(() => operatorToken);
 
     render(<App apiClient={api} authClient={auth} pollIntervalMs={50} />);
-    fireEvent.click(screen.getByRole("button", { name: "Operations Command" }));
+    fireEvent.click(screen.getByRole("button", { name: "Command Center" }));
     await signInOperatorCode();
 
     const delayInput = screen.getByLabelText(/Seed Delay at DEMO-STN-01/i);
@@ -903,7 +903,7 @@ describe("RAILFROST full UI workflows", () => {
     });
     expect(screen.getAllByText(/SQS Attempt 2\/3/i).length).toBeGreaterThanOrEqual(1);
 
-    const mobileTab = screen.getByRole("button", { name: "Passenger Mobile" });
+    const mobileTab = screen.getByRole("button", { name: "Passenger Dashboard" });
     expect(mobileTab).not.toHaveAttribute("aria-current", "page");
     fireEvent.click(mobileTab);
     expect(mobileTab).toHaveAttribute("aria-current", "page");
