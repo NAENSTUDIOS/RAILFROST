@@ -133,21 +133,48 @@ def validated_playbook_key(playbook_id: str) -> dict[str, str]:
     return {"PK": VALIDATED_PLAYBOOK_PK, "SK": clean_pb}
 
 
-def journey_code_index_key(code_hash: str) -> dict[str, str]:
-    """Return PK/SK key mapping a passenger Journey Access Code hash to a run_id."""
-    clean_hash = code_hash.strip().lower() if isinstance(code_hash, str) else ""
-    if len(clean_hash) < 32:
-        raise ContractValidationError("INVALID_JOURNEY_CODE_HASH", "code_hash must be a valid hex digest.")
-    return {"PK": f"INDEX#JOURNEY_CODE#{clean_hash}", "SK": "RUN"}
-
-
-def passenger_journey_key(passenger_sub: str, run_id: str) -> dict[str, str]:
+def passenger_journey_key(passenger_sub: str, journey_id: str) -> dict[str, str]:
     """Return isolated per-passenger PK/SK key strictly scoped by Cognito sub."""
     clean_sub = passenger_sub.strip() if isinstance(passenger_sub, str) else ""
     if not clean_sub or "#" in clean_sub or len(clean_sub) > 128:
         raise ContractValidationError("INVALID_PASSENGER_SUB", "Invalid Cognito passenger subject.")
-    clean_run = validate_opaque_id(run_id, "run_id")
-    return {"PK": f"PASSENGER#{clean_sub}", "SK": f"JOURNEY#{clean_run}"}
+    clean_journey = validate_opaque_id(journey_id, "journey_id")
+    return {"PK": f"PASSENGER#{clean_sub}", "SK": f"JOURNEY#{clean_journey}"}
+
+
+def passenger_journey_leg_key(
+    passenger_sub: str, journey_id: str, leg_order: int
+) -> dict[str, str]:
+    """Return a passenger-scoped key for one ordered journey leg."""
+    base = passenger_journey_key(passenger_sub, journey_id)
+    if isinstance(leg_order, bool) or not isinstance(leg_order, int) or not 1 <= leg_order <= 25:
+        raise ContractValidationError("INVALID_LEG_ORDER", "leg_order must be 1..25.")
+    return {
+        "PK": base["PK"],
+        "SK": f"JOURNEY#{validate_opaque_id(journey_id, 'journey_id')}#LEG#{leg_order:02d}",
+    }
+
+
+def passenger_journey_connection_key(
+    passenger_sub: str, journey_id: str, connection_order: int
+) -> dict[str, str]:
+    """Return a passenger-scoped key for one ordered journey connection."""
+    base = passenger_journey_key(passenger_sub, journey_id)
+    if (
+        isinstance(connection_order, bool)
+        or not isinstance(connection_order, int)
+        or not 1 <= connection_order <= 24
+    ):
+        raise ContractValidationError(
+            "INVALID_CONNECTION_ORDER", "connection_order must be 1..24."
+        )
+    return {
+        "PK": base["PK"],
+        "SK": (
+            f"JOURNEY#{validate_opaque_id(journey_id, 'journey_id')}"
+            f"#CONNECTION#{connection_order:02d}"
+        ),
+    }
 
 
 def operator_code_challenge_key(challenge_id: str = "CURRENT") -> dict[str, str]:

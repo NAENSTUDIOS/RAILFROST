@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date
 import hashlib
 import hmac
 import secrets
@@ -37,10 +38,11 @@ from railfrost.repositories.dynamo_keys import (
     compute_ttl_epoch,
     daily_quota_key,
     incident_fingerprint_key,
-    journey_code_index_key,
     monthly_quota_key,
     operator_code_challenge_key,
     passenger_journey_key,
+    passenger_journey_leg_key,
+    passenger_journey_connection_key,
     sim_active_lock_key,
     sim_cycle_artifact_key,
     sim_index_key,
@@ -48,6 +50,7 @@ from railfrost.repositories.dynamo_keys import (
     validated_playbook_key,
 )
 from railfrost.repositories.dynamo_repo import _from_dynamo_python, _to_dynamo_python
+from railfrost.schemas.scenario import validate_opaque_id
 
 
 def normalize_access_code(raw_code: str) -> str:
@@ -67,12 +70,6 @@ def generate_one_time_operator_code() -> str:
     raw = secrets.token_bytes(16)
     hex_str = raw.hex().upper()
     return "-".join(hex_str[i : i + 4] for i in range(0, 32, 4))
-
-
-def generate_journey_access_code() -> str:
-    """Generate a clean opaque Journey Access Code for joining published simulation runs."""
-    token = secrets.token_hex(6).upper()
-    return f"RF3-{token[:4]}-{token[4:8]}-{token[8:12]}"
 
 
 class SimulationRepository:
@@ -333,7 +330,6 @@ class SimulationRepository:
         max_cycles: int,
         interval_seconds: int,
         initial_plan: Mapping[str, Any],
-        journey_access_code: str,
         first_cycle_event_id: str | None = None,
         max_daily_runs: int = MAX_DAILY_SIMULATION_RUNS,
         max_daily_cycles: int = MAX_DAILY_SIMULATION_CYCLES,
@@ -347,11 +343,10 @@ class SimulationRepository:
         monthly_ttl_epoch = compute_ttl_epoch(clean_now, DYNAMODB_QUOTA_MONTHLY_TTL_DAYS)
         utc_date = clean_now[:10]
         utc_month = clean_now[:7]
-        """Atomically acquire active simulation lock, persist RUN META, index row, and Journey Code hash."""
+        """Atomically acquire active simulation lock and persist run metadata and quota counters."""
         clean_now = normalize_utc_iso8601(started_at)
         now_epoch = int(parse_utc_iso8601(clean_now).timestamp())
         ttl_epoch = compute_ttl_epoch(clean_now, DYNAMODB_TTL_DAYS)
-        j_code_hash = hashlib.sha256(normalize_access_code(journey_access_code).encode("utf-8")).hexdigest()
 
         lock_item = {
             **sim_active_lock_key(),
@@ -379,7 +374,6 @@ class SimulationRepository:
             "covered_template_ids": [],
             "pending_next_plan": dict(initial_plan),
             "first_cycle_event_id": first_cycle_event_id,
-            "journey_code_hash": j_code_hash,
             "record_manifest": {
                 "partition_pk": f"RUN#{run_id}",
                 "items_per_completed_cycle": 10,
@@ -414,15 +408,6 @@ class SimulationRepository:
             "schema_version": "3.1.0",
             "expires_at": ttl_epoch,
         }
-        code_item = {
-            **journey_code_index_key(j_code_hash),
-            "entity_type": "JOURNEY_CODE_MAP",
-            "run_id": run_id,
-            "corridor_id": corridor_id,
-            "started_at": clean_now,
-            "expires_at": ttl_epoch,
-        }
-
         try:
             self.client.transact_write_items(
                 TransactItems=[
@@ -450,12 +435,6 @@ class SimulationRepository:
                         "Put": {
                             "TableName": self.table_name,
                             "Item": self._serialize_item(index_item),
-                        }
-                    },
-                    {
-                        "Put": {
-                            "TableName": self.table_name,
-                            "Item": self._serialize_item(code_item),
                         }
                     },
                     {
@@ -1492,45 +1471,41 @@ class SimulationRepository:
         return [self._deserialize_item(it) for it in resp.get("Items", [])]
 
     # ------------------------------------------------------------------
-    # Passenger Identity Isolation & Optional Journey Access Code
+    # Passenger Identity Isolation
     # ------------------------------------------------------------------
-    def join_passenger_journey(
+    def save_passenger_journey_selection(
         self,
         *,
         passenger_sub: str,
-        journey_access_code: str,
-        step_free_required: bool,
-        avoid_crowded_zones: bool,
-        now_utc: str,
+        journey_id: str,
+        trip_instance_id: str,
+        service_id: str,
+        service_date: str,
+        source_id: str,
+        board_stop_id: str,
+        board_stop_sequence: int,
+        alight_stop_id: str,
+        alight_stop_sequence: int,
+        selected_at_utc: str,
     ) -> dict[str, Any]:
-        """Resolve an optional Journey Access Code to a published run and save under PASSENGER#<sub> only."""
-        clean_now = normalize_utc_iso8601(now_utc)
+        """Persist one selected scheduled trip leg in the authenticated passenger partition."""
+        clean_now = normalize_utc_iso8601(selected_at_utc)
         ttl_epoch = compute_ttl_epoch(clean_now, DYNAMODB_TTL_DAYS)
-        code_hash = hashlib.sha256(normalize_access_code(journey_access_code).encode("utf-8")).hexdigest()
-        try:
-            lookup = self.client.get_item(
-                TableName=self.table_name,
-                Key=self._serialize_key(journey_code_index_key(code_hash)),
-                ConsistentRead=True,
-            )
-        except (ClientError, BotoCoreError) as exc:
-            raise PersistenceError("DYNAMODB_READ_FAILED", "Failed to validate Journey Access Code.") from exc
-        raw = lookup.get("Item")
-        if raw is None:
-            raise ResourceNotFoundError("INVALID_JOURNEY_ACCESS_CODE", "Journey Access Code was not found or expired.")
-        code_map = self._deserialize_item(raw)
-        run_id = str(code_map["run_id"])
-        meta = self.get_simulation_run_meta(run_id)
-
         item = {
-            **passenger_journey_key(passenger_sub, run_id),
+            **passenger_journey_key(passenger_sub, journey_id),
             "entity_type": "PASSENGER_JOURNEY",
+            "journey_id": journey_id,
             "passenger_sub": passenger_sub.strip(),
-            "run_id": run_id,
-            "corridor_id": meta.get("corridor_id", "DEMO-CORRIDOR-V2"),
-            "step_free_required": bool(step_free_required),
-            "avoid_crowded_zones": bool(avoid_crowded_zones),
-            "joined_at": clean_now,
+            "trip_instance_id": trip_instance_id,
+            "service_id": service_id,
+            "service_date": service_date,
+            "board_stop_id": board_stop_id,
+            "board_stop_sequence": board_stop_sequence,
+            "alight_stop_id": alight_stop_id,
+            "alight_stop_sequence": alight_stop_sequence,
+            "schedule_status": "SCHEDULED",
+            "realtime_status": "UNAVAILABLE",
+            "selected_at_utc": clean_now,
             "expires_at": ttl_epoch,
         }
         try:
@@ -1539,20 +1514,360 @@ class SimulationRepository:
                 Item=self._serialize_item(item),
             )
         except (ClientError, BotoCoreError) as exc:
-            raise PersistenceError("DYNAMODB_WRITE_FAILED", "Failed to save passenger journey.") from exc
+            raise PersistenceError(
+                "DYNAMODB_WRITE_FAILED", "Failed to save passenger journey selection."
+            ) from exc
         return item
 
-    def list_passenger_journeys(self, *, passenger_sub: str) -> list[dict[str, Any]]:
-        """Return strictly the signed-in passenger's own joined runs (zero cross-user access)."""
-        key = passenger_journey_key(passenger_sub, "placeholder_run")
+    def save_passenger_journey_itinerary(
+        self,
+        *,
+        passenger_sub: str,
+        journey_id: str,
+        legs: list[Mapping[str, Any]],
+        connections: list[Mapping[str, Any]],
+        selected_at_utc: str,
+    ) -> dict[str, Any]:
+        """Atomically save passenger-owned journey metadata, legs and connections."""
+        if not isinstance(legs, list) or not 1 <= len(legs) <= 25:
+            raise ValueError("A journey must contain between 1 and 25 legs.")
+        if not isinstance(connections, list) or len(connections) != len(legs) - 1:
+            raise ValueError("A journey needs exactly one connection between adjacent legs.")
+
+        clean_journey_id = validate_opaque_id(journey_id, "journey_id")
+        journey_key = passenger_journey_key(passenger_sub, clean_journey_id)
+        clean_sub = passenger_sub.strip()
+        clean_now = normalize_utc_iso8601(selected_at_utc)
+        ttl_epoch = compute_ttl_epoch(clean_now, DYNAMODB_TTL_DAYS)
+
+        normalized_legs: list[dict[str, Any]] = []
+        seen_leg_ids: set[str] = set()
+
+        required_fields = (
+            "leg_id", "trip_instance_id", "service_id", "service_date",
+            "source_id", "board_stop_id", "board_stop_sequence",
+            "alight_stop_id", "alight_stop_sequence",
+        )
+
+        for order, raw in enumerate(legs, 1):
+            if not isinstance(raw, Mapping):
+                raise ValueError("Each journey leg must be an object.")
+
+            missing = [field for field in required_fields if field not in raw]
+            if missing:
+                raise ValueError(f"Journey leg {order} is missing fields: {missing}")
+
+            leg_id = validate_opaque_id(str(raw["leg_id"]), "leg_id")
+            if leg_id in seen_leg_ids:
+                raise ValueError("Journey leg IDs must be unique.")
+            seen_leg_ids.add(leg_id)
+
+            service_date = str(raw["service_date"])
+            if date.fromisoformat(service_date).isoformat() != service_date:
+                raise ValueError("service_date must use YYYY-MM-DD.")
+
+            board_seq = raw["board_stop_sequence"]
+            alight_seq = raw["alight_stop_sequence"]
+            if (
+                isinstance(board_seq, bool) or not isinstance(board_seq, int)
+                or board_seq < 1
+                or isinstance(alight_seq, bool) or not isinstance(alight_seq, int)
+                or alight_seq <= board_seq
+            ):
+                raise ValueError("Journey leg stop sequences must be positive and ordered.")
+
+            board_stop = validate_opaque_id(str(raw["board_stop_id"]), "board_stop_id")
+            alight_stop = validate_opaque_id(str(raw["alight_stop_id"]), "alight_stop_id")
+            if board_stop == alight_stop:
+                raise ValueError("Boarding and alighting stops must differ.")
+
+            normalized_legs.append({
+                "leg_id": leg_id,
+                "journey_id": clean_journey_id,
+                "leg_order": order,
+                "trip_instance_id": validate_opaque_id(
+                    str(raw["trip_instance_id"]), "trip_instance_id"
+                ),
+                "service_id": validate_opaque_id(str(raw["service_id"]), "service_id"),
+                "service_date": service_date,
+                "source_id": validate_opaque_id(str(raw["source_id"]), "source_id"),
+                "board_stop_id": board_stop,
+                "board_stop_sequence": board_seq,
+                "alight_stop_id": alight_stop,
+                "alight_stop_sequence": alight_seq,
+                "schedule_status": "SCHEDULED",
+                "realtime_status": "UNAVAILABLE",
+                "selected_at_utc": clean_now,
+                "expires_at": ttl_epoch,
+            })
+
+        normalized_connections: list[dict[str, Any]] = []
+        seen_connection_ids: set[str] = set()
+
+        for order, raw in enumerate(connections, 1):
+            if not isinstance(raw, Mapping):
+                raise ValueError("Each journey connection must be an object.")
+
+            expected_from = normalized_legs[order - 1]["leg_id"]
+            expected_to = normalized_legs[order]["leg_id"]
+
+            connection_id = validate_opaque_id(
+                str(raw.get("connection_id", "")), "connection_id"
+            )
+            if connection_id in seen_connection_ids:
+                raise ValueError("Journey connection IDs must be unique.")
+            seen_connection_ids.add(connection_id)
+
+            if (
+                raw.get("from_leg_id") != expected_from
+                or raw.get("to_leg_id") != expected_to
+            ):
+                raise ValueError("A connection must link adjacent ordered legs.")
+
+            minimum = raw.get("minimum_transfer_minutes", "UNKNOWN")
+            available = raw.get("available_transfer_minutes")
+            minimum_is_valid = minimum == "UNKNOWN" or (
+                not isinstance(minimum, bool)
+                and isinstance(minimum, int)
+                and minimum >= 0
+            )
+            available_is_valid = available is None or (
+                not isinstance(available, bool)
+                and isinstance(available, int)
+                and available >= 0
+            )
+            if not minimum_is_valid or not available_is_valid:
+                raise ValueError("Transfer minutes must be non-negative integers or UNKNOWN.")
+
+            status = str(raw.get("status") or "UNKNOWN")
+            if status not in {
+                "VERIFIED", "UNVERIFIED", "UNKNOWN", "STALE",
+                "UNAVAILABLE", "REVIEW_REQUIRED", "NOT_APPLICABLE",
+            }:
+                raise ValueError("Unsupported journey connection status.")
+
+            policy_status = str(raw.get("policy_status") or "UNKNOWN")
+            if policy_status not in {
+                "VERIFIED", "UNVERIFIED", "UNKNOWN", "STALE",
+                "UNAVAILABLE", "REVIEW_REQUIRED", "NOT_APPLICABLE",
+                "SCHEDULED",
+            }:
+                raise ValueError("Unsupported transfer policy status.")
+
+            connecting_departure = raw.get("connecting_departure_utc")
+            policy_source_id = raw.get("policy_source_id")
+            policy_source_timestamp = raw.get("policy_source_timestamp")
+            reason_codes = raw.get("reason_codes", [])
+
+            if connecting_departure is not None and not isinstance(connecting_departure, str):
+                raise ValueError("Connecting departure must be a timestamp string or unknown.")
+            if policy_source_id is not None and not isinstance(policy_source_id, str):
+                raise ValueError("Transfer policy source ID must be a string.")
+            if policy_source_timestamp is not None and not isinstance(policy_source_timestamp, str):
+                raise ValueError("Transfer policy source timestamp must be a string.")
+            if not isinstance(reason_codes, list) or any(
+                not isinstance(code, str) for code in reason_codes
+            ):
+                raise ValueError("Transfer reason codes must be a list of strings.")
+
+            normalized_connections.append({
+                "connection_id": connection_id,
+                "journey_id": clean_journey_id,
+                "connection_order": order,
+                "from_leg_id": expected_from,
+                "to_leg_id": expected_to,
+                "minimum_transfer_minutes": minimum,
+                "available_transfer_minutes": available,
+                "status": status,
+                "policy_status": policy_status,
+                "connecting_departure_utc": connecting_departure,
+                "policy_source_id": policy_source_id,
+                "policy_source_timestamp": policy_source_timestamp,
+                "reason_codes": reason_codes,
+                "expires_at": ttl_epoch,
+            })
+
+        first = normalized_legs[0]
+        header = {
+            **journey_key,
+            "entity_type": "PASSENGER_JOURNEY",
+            "journey_schema_version": 2,
+            "journey_id": clean_journey_id,
+            "passenger_sub": clean_sub,
+            "status": "SELECTED",
+            "created_at_utc": clean_now,
+            "selected_at_utc": clean_now,
+            "schedule_version": str(
+                legs[0].get("schedule_version") or first["source_id"]
+            ),
+            "trip_instance_id": first["trip_instance_id"],
+            "service_id": first["service_id"],
+            "service_date": first["service_date"],
+            "source_id": first["source_id"],
+            "board_stop_id": first["board_stop_id"],
+            "board_stop_sequence": first["board_stop_sequence"],
+            "alight_stop_id": first["alight_stop_id"],
+            "alight_stop_sequence": first["alight_stop_sequence"],
+            "schedule_status": "SCHEDULED",
+            "realtime_status": "UNAVAILABLE",
+            "leg_count": len(normalized_legs),
+            "connection_count": len(normalized_connections),
+            "trip_instance_ids": [
+                leg["trip_instance_id"] for leg in normalized_legs
+            ],
+            "expires_at": ttl_epoch,
+        }
+
+        leg_items = [
+            {
+                **passenger_journey_leg_key(
+                    clean_sub, clean_journey_id, leg["leg_order"]
+                ),
+                "entity_type": "PASSENGER_JOURNEY_LEG",
+                **leg,
+            }
+            for leg in normalized_legs
+        ]
+
+        connection_items = [
+            {
+                **passenger_journey_connection_key(
+                    clean_sub, clean_journey_id, item["connection_order"]
+                ),
+                "entity_type": "PASSENGER_JOURNEY_CONNECTION",
+                **item,
+            }
+            for item in normalized_connections
+        ]
+
+        records = [header, *leg_items, *connection_items]
+        if len(records) > 100:
+            raise ValueError("Journey exceeds the DynamoDB transaction item limit.")
+
+        transaction = [
+            {
+                "Put": {
+                    "TableName": self.table_name,
+                    "Item": self._serialize_item(item),
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            }
+            for item in records
+        ]
+
         try:
-            resp = self.client.query(
+            self.client.transact_write_items(TransactItems=transaction)
+        except (ClientError, BotoCoreError) as exc:
+            raise PersistenceError(
+                "PASSENGER_JOURNEY_TRANSACTION_FAILED",
+                "Could not atomically persist the passenger journey.",
+            ) from exc
+
+        return self._assemble_passenger_journey(header, records)
+
+    @staticmethod
+    def _assemble_passenger_journey(
+        header: dict[str, Any], partition_items: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Reconstruct ordered legs and connections within one passenger partition."""
+        journey_id = header.get("journey_id")
+
+        legs = sorted(
+            (
+                item for item in partition_items
+                if item.get("entity_type") == "PASSENGER_JOURNEY_LEG"
+                and item.get("journey_id") == journey_id
+            ),
+            key=lambda item: int(item.get("leg_order", 0)),
+        )
+        connections = sorted(
+            (
+                item for item in partition_items
+                if item.get("entity_type") == "PASSENGER_JOURNEY_CONNECTION"
+                and item.get("journey_id") == journey_id
+            ),
+            key=lambda item: int(item.get("connection_order", 0)),
+        )
+
+        # Keep existing single-leg records readable without migrating or deleting them.
+        if not legs and header.get("trip_instance_id"):
+            fields = (
+                "trip_instance_id", "service_id", "service_date", "source_id",
+                "board_stop_id", "board_stop_sequence", "alight_stop_id",
+                "alight_stop_sequence", "schedule_status", "realtime_status",
+            )
+            legacy_leg = {field: header[field] for field in fields if field in header}
+            legacy_leg.update({"leg_order": 1, "legacy_record": True})
+            legs = [legacy_leg]
+
+        result = dict(header)
+        result["legs"] = legs
+        result["connections"] = connections
+        return result
+
+    def list_passenger_journeys(self, *, passenger_sub: str) -> list[dict[str, Any]]:
+        """List and reconstruct journeys in only the authenticated passenger partition."""
+        key = passenger_journey_key(passenger_sub, "query")
+        try:
+            response = self.client.query(
                 TableName=self.table_name,
                 KeyConditionExpression="PK = :pk",
                 ExpressionAttributeValues={":pk": {"S": key["PK"]}},
                 ScanIndexForward=False,
-                Limit=20,
             )
         except (ClientError, BotoCoreError) as exc:
-            raise PersistenceError("DYNAMODB_QUERY_FAILED", "Failed to load passenger journeys.") from exc
-        return [self._deserialize_item(it) for it in resp.get("Items", [])]
+            raise PersistenceError(
+                "DYNAMODB_QUERY_FAILED", "Failed to load passenger journeys."
+            ) from exc
+
+        items = [
+            self._deserialize_item(raw)
+            for raw in response.get("Items", [])
+        ]
+        return [
+            self._assemble_passenger_journey(item, items)
+            for item in items
+            if item.get("entity_type") == "PASSENGER_JOURNEY"
+            and item.get("journey_id")
+            and item.get("trip_instance_id")
+        ]
+
+
+    def get_passenger_journey(
+        self, *, passenger_sub: str, journey_id: str
+    ) -> dict[str, Any] | None:
+        """Read and reconstruct a journey from the verified passenger partition."""
+        key = passenger_journey_key(passenger_sub, journey_id)
+        try:
+            response = self.client.get_item(
+                TableName=self.table_name,
+                Key=self._serialize_key(key),
+                ConsistentRead=True,
+            )
+            raw = response.get("Item")
+            if raw is None:
+                return None
+
+            header = self._deserialize_item(raw)
+            if (
+                header.get("entity_type") != "PASSENGER_JOURNEY"
+                or not header.get("trip_instance_id")
+            ):
+                return None
+
+            partition = self.client.query(
+                TableName=self.table_name,
+                KeyConditionExpression="PK = :pk",
+                ExpressionAttributeValues={":pk": {"S": key["PK"]}},
+                ScanIndexForward=True,
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise PersistenceError(
+                "DYNAMODB_READ_FAILED", "Failed to load passenger journey."
+            ) from exc
+
+        items = [
+            self._deserialize_item(item)
+            for item in partition.get("Items", [])
+        ]
+        return self._assemble_passenger_journey(header, items)

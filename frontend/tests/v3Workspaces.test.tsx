@@ -72,7 +72,6 @@ function buildRunBundle(state: "RUNNING" | "COMPLETED" = "COMPLETED"): Simulatio
       interval_seconds: 60,
       started_at: "2026-12-17T07:09:00Z",
       updated_at: "2026-12-17T07:10:00Z",
-      journey_access_code: "RF3-1234-ABCD-5678",
       latest_passenger_view: {
         occurred_at: "2026-12-17T07:10:00Z",
         incident_title: "Dense Winter Fog Advisory",
@@ -290,7 +289,7 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
     });
     expect(screen.getByText(/500 Synthetic Aggregate Passengers/i)).toBeInTheDocument();
     expect(screen.getByText("DEMO-SVC-501")).toBeInTheDocument();
-    // Journey Access Codes must NOT be permanently exposed in Simulation Studio catalog/detail views
+    // Operator catalog and detail views do not expose passenger join credentials.
     expect(screen.queryByText("RF3-1234-ABCD-5678")).not.toBeInTheDocument();
     // Explicit UNKNOWN preserved without undefined/null/NaN
     expect(document.body.textContent).not.toMatch(/\b(undefined|NaN)\b/);
@@ -323,32 +322,12 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
       signOut: vi.fn(),
     } as unknown as CognitoPassengerAuthClient;
 
-    const paxViewPayload = buildRunBundle("COMPLETED").meta.latest_passenger_view!;
     const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
       if (url.endsWith("/v1/passenger/journeys") && (!init?.method || init.method === "GET")) {
         return new Response(
           JSON.stringify({
             journeys: [],
-            synthetic_disclosure:
-              "Synthetic demonstration corridor updates only; not live Indian Railways, NTES, or CRIS feeds.",
-          }),
-          { status: 200 }
-        );
-      }
-      if (url.endsWith("/v1/passenger/journeys/join") && init?.method === "POST") {
-        return new Response(
-          JSON.stringify({
-            journey: {
-              run_id: "sim_v3_ui_001",
-              corridor_label: "Winter Fog Rail Corridor",
-              state: "COMPLETED",
-              updated_at: "2026-12-17T07:10:00Z",
-              joined: true,
-              passenger_advisory: paxViewPayload,
-              synthetic_disclosure:
-                "Synthetic demonstration corridor updates only; not live Indian Railways, NTES, or CRIS feeds.",
-            },
             synthetic_disclosure:
               "Synthetic demonstration corridor updates only; not live Indian Railways, NTES, or CRIS feeds.",
           }),
@@ -381,29 +360,13 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Confirm Email Code/i }));
 
-    // 2. Sign in as Passenger & join isolated Journey Access Code
+    // 2. Passenger sign-in succeeds. Journey selection must remain unavailable
+    // until an authorised railway timetable source is connected.
     await waitFor(() => {
-      expect(screen.getByLabelText(/Passenger Email/i)).toBeInTheDocument();
+      expect(screen.getByText(/Journey selection is unavailable/i)).toBeInTheDocument();
     });
-    fireEvent.change(screen.getByLabelText(/Passenger Email/i), {
-      target: { value: "traveler@example.com" },
-    });
-    fireEvent.change(screen.getByLabelText(/Passenger Password/i), {
-      target: { value: "PaxSafe#2026!" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /Sign In to Passenger Portal/i }));
-
-    await waitFor(() => {
-      expect(screen.getByLabelText(/Optional Journey Access Code/i)).toBeInTheDocument();
-    });
-    fireEvent.change(screen.getByLabelText(/Optional Journey Access Code/i), {
-      target: { value: "RF3-1234-ABCD-5678" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /Attach Journey/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/Station Check Advised for Step-Free Transfers/i)).toBeInTheDocument();
-    });
+    expect(screen.queryByPlaceholderText("RF3-XXXX-XXXX-XXXX")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Attach Journey/i })).not.toBeInTheDocument();
 
     const forbiddenPublicAndPassenger = [
       "SageMaker",

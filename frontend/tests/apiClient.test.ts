@@ -94,6 +94,152 @@ describe("RailfrostApiClient", () => {
     ).rejects.toMatchObject({ errorCode: "CLIENT_VALIDATION_ERROR" });
   });
 
+  it("searches passenger services with a required date and optional filters", async () => {
+    const mockFetch = vi.fn<typeof fetch>(async (input, init) => {
+      expect(String(input)).toBe(
+        "https://api.example.execute-api.ap-south-1.amazonaws.com/v1/passenger/services?service_date=2026-12-20&origin_stop_id=HYB&destination_stop_id=WL&limit=7"
+      );
+      expect(init?.method).toBe("GET");
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer passenger-id-token");
+
+      return new Response(
+        JSON.stringify({
+          services: [{ trip_instance_id: "trip-20261220-01" }],
+          data_mode: "STATIC_SCHEDULE",
+          availability_status: "AVAILABLE",
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }
+      );
+    });
+
+    const client = new RailfrostApiClient({
+      baseUrl: "https://api.example.execute-api.ap-south-1.amazonaws.com/",
+      fetchImpl: mockFetch,
+    });
+
+    const result = await client.searchPassengerServices("passenger-id-token", {
+      service_date: "2026-12-20",
+      origin_stop_id: "HYB",
+      destination_stop_id: "WL",
+      limit: 7,
+    });
+
+    expect(result.data_mode).toBe("STATIC_SCHEDULE");
+    expect(result.availability_status).toBe("AVAILABLE");
+    expect(result.services).toHaveLength(1);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects passenger service searches without authentication or service date", async () => {
+    const mockFetch = vi.fn<typeof fetch>();
+    const client = new RailfrostApiClient({
+      baseUrl: "https://api.example.execute-api.ap-south-1.amazonaws.com/",
+      fetchImpl: mockFetch,
+    });
+
+    await expect(
+      client.searchPassengerServices("", { service_date: "2026-12-20" })
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      errorCode: "PASSENGER_AUTH_REQUIRED",
+    });
+
+    await expect(
+      client.searchPassengerServices("passenger-id-token", { service_date: " " })
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      errorCode: "CLIENT_VALIDATION_ERROR",
+    });
+
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("selects a multi-leg passenger itinerary with authenticated identity", async () => {
+    const payload = {
+      legs: [
+        {
+          trip_instance_id: "trip-instance-001",
+          service_date: "2026-12-20",
+          board_stop_id: "station-A",
+          board_stop_sequence: 1,
+          alight_stop_id: "station-B",
+          alight_stop_sequence: 2,
+        },
+        {
+          trip_instance_id: "trip-instance-002",
+          service_date: "2026-12-20",
+          board_stop_id: "station-B",
+          board_stop_sequence: 1,
+          alight_stop_id: "station-C",
+          alight_stop_sequence: 3,
+        },
+      ],
+    };
+
+    const mockFetch = vi.fn<typeof fetch>(async (input, init) => {
+      expect(String(input)).toBe(
+        "https://api.example.execute-api.ap-south-1.amazonaws.com/v1/passenger/itineraries"
+      );
+      expect(init?.method).toBe("POST");
+      expect(new Headers(init?.headers).get("Authorization")).toBe(
+        "Bearer passenger-id-token"
+      );
+      expect(JSON.parse(String(init?.body))).toEqual(payload);
+
+      return new Response(
+        JSON.stringify({
+          journey: {
+            journey_id: "journey-multileg-001",
+            journey_schema_version: 2,
+            status: "SELECTED",
+            leg_count: 2,
+            connection_count: 1,
+            schedule_status: "SCHEDULED",
+            realtime_status: "UNAVAILABLE",
+            legs: [
+              { ...payload.legs[0], leg_id: "leg-001", journey_id: "journey-multileg-001", leg_order: 1, service_id: "service-001", source_id: "SYNTHETIC_TEST_SCHEDULE", schedule_status: "SCHEDULED", realtime_status: "UNAVAILABLE" },
+              { ...payload.legs[1], leg_id: "leg-002", journey_id: "journey-multileg-001", leg_order: 2, service_id: "service-002", source_id: "SYNTHETIC_TEST_SCHEDULE", schedule_status: "SCHEDULED", realtime_status: "UNAVAILABLE" },
+            ],
+            connections: [
+              {
+                connection_id: "connection-001",
+                journey_id: "journey-multileg-001",
+                connection_order: 1,
+                from_leg_id: "leg-001",
+                to_leg_id: "leg-002",
+                minimum_transfer_minutes: 0,
+                available_transfer_minutes: null,
+                status: "UNKNOWN",
+              },
+            ],
+          },
+          data_mode: "SYNTHETIC",
+          realtime_status: "UNAVAILABLE",
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } }
+      );
+    });
+
+    const client = new RailfrostApiClient({
+      baseUrl: "https://api.example.execute-api.ap-south-1.amazonaws.com/",
+      fetchImpl: mockFetch,
+    });
+
+    const result = await client.selectPassengerJourney(
+      payload,
+      "passenger-id-token"
+    );
+
+    expect(result.journey.legs).toHaveLength(2);
+    expect(result.journey.connections).toHaveLength(1);
+    expect(result.journey.connections?.[0]?.status).toBe("UNKNOWN");
+    expect(result.realtime_status).toBe("UNAVAILABLE");
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
   it("retries transient 503 GET errors and surfaces structured HTTP error responses", async () => {
     let attempts = 0;
     const mockFetch: typeof fetch = async () => {

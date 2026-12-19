@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { RailfrostApiClient } from "../api/client";
 import type { CognitoPassengerAuthClient, PassengerSession } from "../api/cognitoAuth";
 import type {
@@ -9,6 +9,7 @@ import type {
 } from "../api/contracts";
 import { translateApiError, type TranslatedApiError } from "../api/errorMessages";
 import { PassengerAuthCard } from "../components/PassengerAuthCard";
+import { PassengerSchedulePanel } from "../components/PassengerSchedulePanel";
 import {
   formatDelaySummaryForPassenger,
   formatMinutesText,
@@ -245,13 +246,9 @@ export function PassengerMobilePage({
   onPassengerSessionChange,
   passengerAdvisoryOverride = null,
 }: PassengerMobilePageProps) {
-  const [journeyCodeInput, setJourneyCodeInput] = useState("");
-  const [stepFreePref, setStepFreePref] = useState(true);
-  const [avoidCrowdsPref, setAvoidCrowdsPref] = useState(true);
   const [joinedJourneys, setJoinedJourneys] = useState<PassengerJourneySummary[]>([]);
   const [journeyError, setJourneyError] = useState<TranslatedApiError | null>(null);
-  const [journeyBusy, setJourneyBusy] = useState(false);
-  const [passengerSection, setPassengerSection] = useState<"journeys" | "history" | "help">("journeys");
+  const [passengerSection, setPassengerSection] = useState<"journeys" | "history" | "help" | "search">("journeys");
 
   const loadPassengerJourneys = useCallback(async () => {
     if (!apiClient || !passengerSession?.idToken) return;
@@ -292,31 +289,6 @@ export function PassengerMobilePage({
     return () => clearInterval(timer);
   }, [hasRunningJoinedRun, apiClient, passengerSession?.idToken, loadPassengerJourneys]);
 
-  async function handleJoinRun(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!apiClient || !passengerSession?.idToken || !journeyCodeInput.trim()) return;
-    setJourneyError(null);
-    setJourneyBusy(true);
-    try {
-      const joined = await apiClient.joinPassengerJourney(
-        {
-          journey_access_code: journeyCodeInput.trim(),
-          step_free_required: stepFreePref,
-          avoid_crowded_zones: avoidCrowdsPref,
-        },
-        passengerSession.idToken
-      );
-      setJourneyCodeInput("");
-      setJoinedJourneys((prev) => {
-        const rest = prev.filter((item) => item.run_id !== joined.journey.run_id);
-        return [joined.journey, ...rest];
-      });
-    } catch (err) {
-      setJourneyError(translateApiError(err));
-    } finally {
-      setJourneyBusy(false);
-    }
-  }
   const bundle = scenario?.bundle ?? null;
   const fogcastEngine = bundle?.engines.fogcast;
   const fogbridgeEngine = bundle?.engines.fogbridge;
@@ -416,7 +388,7 @@ export function PassengerMobilePage({
             <button
               type="button"
               className="rf-btn"
-              disabled={journeyBusy || !apiClient.isConfigured()}
+              disabled={!apiClient.isConfigured()}
               onClick={() => void loadPassengerJourneys().catch((err) => setJourneyError(translateApiError(err)))}
             >
               Refresh Journeys
@@ -432,6 +404,15 @@ export function PassengerMobilePage({
               onClick={() => setPassengerSection("journeys")}
             >
               My Journeys
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={passengerSection === "search"}
+              className={`rf-btn ${passengerSection === "search" ? "rf-btn--active" : ""}`}
+              onClick={() => setPassengerSection("search")}
+            >
+              Service Search
             </button>
             <button
               type="button"
@@ -459,55 +440,27 @@ export function PassengerMobilePage({
             </div>
           )}
 
-          <form onSubmit={(e) => void handleJoinRun(e)} className="rf-stack" style={{ gap: "0.55rem", marginBlockEnd: "0.85rem" }}>
-            <div className="rf-form-group">
-              <label htmlFor="rf-pax-join-code">Optional Journey Access Code (Attach Run)</label>
-              <div className="rf-row">
-                <input
-                  id="rf-pax-join-code"
-                  type="text"
-                  placeholder="RF3-XXXX-XXXX-XXXX"
-                  className="rf-input rf-mono"
-                  style={{ flex: "1 1 190px" }}
-                  value={journeyCodeInput}
-                  onChange={(e) => setJourneyCodeInput(e.target.value)}
-                />
-                <button
-                  type="submit"
-                  className="rf-btn rf-btn--primary"
-                  disabled={journeyBusy || !apiClient.isConfigured() || !journeyCodeInput.trim()}
-                >
-                  {journeyBusy ? "Joining..." : "Attach Journey"}
-                </button>
-              </div>
-            </div>
-            <div className="rf-row" style={{ gap: "1rem" }}>
-              <label className="rf-row" style={{ gap: "0.35rem", fontSize: "0.85rem" }}>
-                <input
-                  type="checkbox"
-                  checked={stepFreePref}
-                  onChange={(e) => setStepFreePref(e.target.checked)}
-                />
-                Require Step-Free Station Access
-              </label>
-              <label className="rf-row" style={{ gap: "0.35rem", fontSize: "0.85rem" }}>
-                <input
-                  type="checkbox"
-                  checked={avoidCrowdsPref}
-                  onChange={(e) => setAvoidCrowdsPref(e.target.checked)}
-                />
-                Prefer Less Crowded Paths
-              </label>
-            </div>
-          </form>
+          <div
+            className="rf-card rf-state-card rf-state-card--neutral"
+            role="status"
+            aria-label="Journey selection availability"
+            style={{ marginBlockEnd: "0.85rem" }}
+          >
+            <strong>Journey selection is currently unavailable</strong>
+            <p className="rf-muted" style={{ margin: "0.35rem 0 0", fontSize: "0.88rem" }}>
+              An authorised railway timetable source is not connected yet. Existing journeys
+              linked to your passenger account remain viewable. No live train status or
+              selectable services are being claimed.
+            </p>
+          </div>
 
           {passengerSection === "journeys" && (
             <>
               {joinedJourneys.length === 0 ? (
                 <div className="rf-empty-state">
                   <p className="rf-muted" style={{ margin: 0, fontSize: "0.88rem" }}>
-                    No attached corridor journeys yet. Enter a Journey Access Code shared by station
-                    support above to follow updates isolated to your account.
+                    No passenger journeys are currently linked to your account. Journey selection
+                    remains unavailable until an authorised railway timetable source is connected.
                   </p>
                 </div>
               ) : (
@@ -534,6 +487,13 @@ export function PassengerMobilePage({
                 </div>
               )}
             </>
+          )}
+
+          {passengerSection === "search" && passengerSession && (
+            <PassengerSchedulePanel
+              apiClient={apiClient}
+              passengerSession={passengerSession}
+            />
           )}
 
           {passengerSection === "history" && (
@@ -572,10 +532,9 @@ export function PassengerMobilePage({
                 Point before proceeding to platforms.
               </div>
               <div className="rf-card rf-card--compact">
-                <strong>Saved Travel Preferences:</strong>{" "}
-                {stepFreePref ? "Step-free routing required" : "Standard routing"} ·{" "}
-                {avoidCrowdsPref ? "Less-crowded paths preferred" : "Standard concourse routing"}.
-                Adjust checkboxes above when attaching or refreshing a journey.
+                <strong>Travel Preferences:</strong>{" "}
+                Accessibility and crowding preferences will be available when an authorised
+                railway timetable source supports passenger journey selection.
               </div>
             </div>
           )}
@@ -592,7 +551,7 @@ export function PassengerMobilePage({
           <p className="rf-muted" style={{ margin: 0, fontSize: "0.92rem" }}>
             {isPreview
               ? "No active journey advisory is open in this preview. Submit a scenario in the adjacent operator workspace to preview passenger guidance."
-              : "No journey advisory is attached to your account yet. Sign in above and enter your Journey Access Code shared by station support to view personal corridor updates."}
+              : "No journey advisory is currently linked to your account. Journey selection is unavailable until an authorised railway timetable source is connected."}
           </p>
         </section>
       )}

@@ -51,3 +51,5 @@ packaged.yaml
 Thumbs.db
 .vscode/*.log
 .idea/
+*.bak
+frontend/dist-release.zip

@@ -5,9 +5,11 @@ import type {
   OperatorAcknowledgeRequest,
   OperatorAcknowledgeResponse,
   OperatorOverviewResponse,
-  PassengerJoinRequest,
-  PassengerJoinResponse,
+  PassengerItinerariesResponse,
+  PassengerItineraryResponse,
   PassengerJourneysResponse,
+  PassengerJourneySelectionPayload,
+  PassengerJourneySelectionResponse,
   PauseResumeSimulationResponse,
   PublicErrorResponse,
   ScenarioStatusResponse,
@@ -467,36 +469,41 @@ export class RailfrostApiClient {
     });
   }
 
-  public async joinPassengerJourney(
-    request: PassengerJoinRequest,
+  public async listPassengerItineraries(
     idToken: string
-  ): Promise<PassengerJoinResponse> {
+  ): Promise<PassengerItinerariesResponse> {
     if (!idToken.trim()) {
       throw new RailfrostApiError("Passenger Cognito authentication is required.", {
         statusCode: 401,
         errorCode: "PASSENGER_AUTH_REQUIRED",
       });
     }
-    return this.requestJson<PassengerJoinResponse>("/v1/passenger/journeys/join", {
-      method: "POST",
-      body: request,
-      idToken,
-      allowRetries: false,
-    });
+    return this.requestJson<PassengerItinerariesResponse>(
+      "/v1/passenger/itineraries",
+      { method: "GET", idToken }
+    );
   }
 
-  public async getPassengerJourney(
-    runId: string,
+  public async getPassengerItinerary(
+    journeyId: string,
     idToken: string
-  ): Promise<PassengerJoinResponse> {
+  ): Promise<PassengerItineraryResponse> {
     if (!idToken.trim()) {
       throw new RailfrostApiError("Passenger Cognito authentication is required.", {
         statusCode: 401,
         errorCode: "PASSENGER_AUTH_REQUIRED",
       });
     }
-    return this.requestJson<PassengerJoinResponse>(
-      `/v1/passenger/journeys/${encodeURIComponent(runId.trim())}`,
+
+    if (!journeyId.trim()) {
+      throw new RailfrostApiError("A journey ID is required.", {
+        statusCode: 400,
+        errorCode: "CLIENT_VALIDATION_ERROR",
+      });
+    }
+
+    return this.requestJson<PassengerItineraryResponse>(
+      `/v1/passenger/itineraries/${encodeURIComponent(journeyId)}`,
       { method: "GET", idToken }
     );
   }
@@ -526,37 +533,68 @@ export class RailfrostApiClient {
   }
 
   public async searchPassengerServices(
-    idToken: string
-  ): Promise<{ services: Array<Record<string, unknown>>; data_mode: string }> {
+    idToken: string,
+    query: {
+      service_date: string;
+      origin_stop_id?: string;
+      destination_stop_id?: string;
+      limit?: number;
+    }
+  ): Promise<{
+    services: Array<Record<string, unknown>>;
+    data_mode: string;
+    availability_status?: string;
+    message?: string;
+  }> {
     if (!idToken.trim()) {
       throw new RailfrostApiError("Passenger Cognito authentication is required.", {
         statusCode: 401,
         errorCode: "PASSENGER_AUTH_REQUIRED",
       });
     }
-    return this.requestJson<{ services: Array<Record<string, unknown>>; data_mode: string }>(
-      "/v1/passenger/services",
+    if (!query.service_date || !query.service_date.trim()) {
+      throw new RailfrostApiError("A service date is required to search passenger services.", {
+        statusCode: 400,
+        errorCode: "CLIENT_VALIDATION_ERROR",
+      });
+    }
+
+    const params = new URLSearchParams();
+    params.set("service_date", query.service_date);
+    if (query.origin_stop_id !== undefined) {
+      params.set("origin_stop_id", query.origin_stop_id);
+    }
+    if (query.destination_stop_id !== undefined) {
+      params.set("destination_stop_id", query.destination_stop_id);
+    }
+    if (query.limit !== undefined) {
+      params.set("limit", String(query.limit));
+    }
+
+    return this.requestJson<{
+      services: Array<Record<string, unknown>>;
+      data_mode: string;
+      availability_status?: string;
+      message?: string;
+    }>(
+      `/v1/passenger/services?${params.toString()}`,
       { method: "GET", idToken }
     );
   }
 
   public async selectPassengerJourney(
-    payload: {
-      train_run_id: string;
-      origin_station_id: string;
-      destination_station_id: string;
-      travel_date: string;
-    },
+    payload: PassengerJourneySelectionPayload,
     idToken: string
-  ): Promise<{ journey: Record<string, unknown>; data_mode: string }> {
+  ): Promise<PassengerJourneySelectionResponse> {
     if (!idToken.trim()) {
       throw new RailfrostApiError("Passenger Cognito authentication is required.", {
         statusCode: 401,
         errorCode: "PASSENGER_AUTH_REQUIRED",
       });
     }
-    return this.requestJson<{ journey: Record<string, unknown>; data_mode: string }>(
-      "/v1/passenger/journeys/select",
+
+    return this.requestJson<PassengerJourneySelectionResponse>(
+      "/v1/passenger/itineraries",
       { method: "POST", body: payload, idToken, allowRetries: false }
     );
   }

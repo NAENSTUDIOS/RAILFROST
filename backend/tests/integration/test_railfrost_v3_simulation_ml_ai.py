@@ -365,20 +365,26 @@ class RailfrostV3SimulationMlAiTests(unittest.TestCase):
         )
         self.assertNotEqual(detail["cycles"][1]["artifacts"]["STATE"]["plan"]["template_id"], "TPL-02")
 
-        # Passenger join & view contains ZERO AI/ML/hash/Dynamo/SQS/SUPPRESS leaks
-        api_handler(
+        # The retired passenger access-code join route must remain unavailable.
+        retired_join_resp = api_handler(
             {
                 "version": "2.0",
                 "routeKey": "POST /v1/passenger/journeys/join",
                 "rawPath": "/v1/passenger/journeys/join",
                 "headers": {"Content-Type": "application/json"},
                 "requestContext": {"http": {"method": "POST", "path": "/v1/passenger/journeys/join"}, "authorizer": {"jwt": {"claims": pax_claims}}},
-                "body": json.dumps({"journey_access_code": run_info["journey_access_code"]}),
+                "body": json.dumps({}),
                 "isBase64Encoded": False,
             },
             FakeLambdaContext(),
             runtime=self.api_runtime,
         )
+        self.assertEqual(retired_join_resp["statusCode"], 404)
+        self.assertEqual(
+            json.loads(retired_join_resp["body"])["error"]["code"],
+            "ROUTE_NOT_FOUND",
+        )
+
         pax_view_resp = api_handler(
             {
                 "version": "2.0",
@@ -391,10 +397,8 @@ class RailfrostV3SimulationMlAiTests(unittest.TestCase):
             FakeLambdaContext(),
             runtime=self.api_runtime,
         )
-        self.assertEqual(pax_view_resp["statusCode"], 200)
-        pax_blob = pax_view_resp["body"]
-        for forbidden in ("SAGEMAKER", "BEDROCK", "rf-delay-gbdt", "input_hash", "NOT_DISPATCHED_POLICY_ONLY", "DynamoDB", "SQS", "journey_code_hash"):
-            self.assertNotIn(forbidden, pax_blob)
+        self.assertEqual(pax_view_resp["statusCode"], 403)
+        self.assertEqual(json.loads(pax_view_resp["body"])["error"]["code"], "PASSENGER_JOURNEY_NOT_OWNED")
 
         # Verify TransactWriteItems atomic rollback leaves 0 partial items on failure
         self.ddb.fail_on_operation["transact_write_items"] = ClientError(
@@ -410,7 +414,6 @@ class RailfrostV3SimulationMlAiTests(unittest.TestCase):
                 max_cycles=6,
                 interval_seconds=60,
                 initial_plan=json.loads(detail_resp["body"])["cycles"][0]["artifacts"]["STATE"]["plan"],
-                journey_access_code="RF3-TEST-ROLL-BACK",
             )
         self.assertEqual(len(self.ddb.items), items_before)
 
@@ -988,7 +991,7 @@ class RailfrostV3SimulationMlAiTests(unittest.TestCase):
         self.assertEqual(start_resp["statusCode"], 202)
         started = json.loads(start_resp["body"])
         run_id = started["run_id"]
-        self.assertTrue(started["journey_access_code"])
+        self.assertNotIn("journey_access_code", started)
 
         # DynamoDB META must start at state_version=1 and NOT store plaintext journey_access_code
         raw_meta = self.ctrl_runtime.sim_repo.get_simulation_run_meta(run_id)

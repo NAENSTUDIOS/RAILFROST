@@ -55,13 +55,7 @@ export function SimulationStudioPage({
   const [isBusy, setIsBusy] = useState(false);
   const [studioError, setStudioError] = useState<TranslatedApiError | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [transientJourneyCode, setTransientJourneyCode] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!isOperatorAuthorized) {
-      setTransientJourneyCode(null);
-    }
-  }, [isOperatorAuthorized]);
 
   useEffect(() => {
     if (isOperatorAuthorized && apiClient.isConfigured() && !catalog) {
@@ -90,7 +84,6 @@ export function SimulationStudioPage({
       setStatusNotice(
         `Run ${started.run_id} accepted (max ${started.max_cycles} cycles, ${started.interval_seconds}s SQS interval).`
       );
-      setTransientJourneyCode(started.journey_access_code);
       onRunStarted(started);
       await Promise.all([onRefreshCatalog(), onSelectRun(started.run_id)]);
     } catch (err) {
@@ -358,20 +351,6 @@ export function SimulationStudioPage({
                   )}
                 </div>
 
-                {transientJourneyCode && (
-                  <div className="rf-row" role="status" aria-label="One-time Journey Access Code">
-                    <span className="rf-pill rf-pill--cyan">
-                      One-Time Journey Code: <strong className="rf-mono">{transientJourneyCode}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      className="rf-btn"
-                      onClick={() => setTransientJourneyCode(null)}
-                    >
-                      Dismiss Code
-                    </button>
-                  </div>
-                )}
               </div>
             </form>
 

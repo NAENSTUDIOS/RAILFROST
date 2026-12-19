@@ -666,7 +666,6 @@ export interface SimulationRunMeta {
   updated_at: string;
   persisted_at?: string;
   covered_template_ids?: string[];
-  journey_access_code?: string;
   latest_passenger_view?: PassengerSafeAdvisory;
 }
 
@@ -736,7 +735,6 @@ export interface StartSimulationResponse extends ProvenanceEnvelope {
   max_cycles: number;
   interval_seconds: number;
   initial_template_id: string;
-  journey_access_code: string;
   first_cycle_event_id: string;
 }
 
@@ -797,6 +795,71 @@ export interface PassengerSafeAdvisory {
   data_disclaimer: string;
 }
 
+export interface PassengerJourneySelectionLegInput {
+  trip_instance_id: string;
+  service_date: string;
+  board_stop_id: string;
+  board_stop_sequence: number;
+  alight_stop_id: string;
+  alight_stop_sequence: number;
+}
+
+export interface PassengerJourneySelectionRequest {
+  legs: PassengerJourneySelectionLegInput[];
+}
+
+export type PassengerJourneySelectionPayload =
+  | PassengerJourneySelectionLegInput
+  | PassengerJourneySelectionRequest;
+
+export interface PassengerJourneyLegRecord
+  extends PassengerJourneySelectionLegInput {
+  leg_id: string;
+  journey_id: string;
+  leg_order: number;
+  service_id: string;
+  source_id: string;
+  schedule_status: string;
+  realtime_status: string;
+  schedule_version?: string;
+}
+
+export interface PassengerJourneyConnectionRecord {
+  connection_id: string;
+  journey_id: string;
+  connection_order: number;
+  from_leg_id: string;
+  to_leg_id: string;
+  transfer_station_id?: string;
+  minimum_transfer_minutes: number | "UNKNOWN";
+  available_transfer_minutes: number | null;
+  status: string;
+  policy_status?: string;
+  connecting_departure_utc?: string | null;
+  policy_source_id?: string | null;
+  policy_source_timestamp?: string | null;
+  reason_codes?: string[];
+}
+
+export interface PassengerItineraryRecord {
+  journey_id: string;
+  journey_schema_version?: number;
+  status: string;
+  leg_count: number;
+  connection_count: number;
+  schedule_status: string;
+  realtime_status: string;
+  legs: PassengerJourneyLegRecord[];
+  connections: PassengerJourneyConnectionRecord[];
+  [key: string]: unknown;
+}
+
+export interface PassengerJourneySelectionResponse {
+  journey: PassengerItineraryRecord;
+  data_mode: "SYNTHETIC";
+  realtime_status: string;
+}
+
 export interface PassengerJourneySummary {
   run_id: string;
   corridor_label?: string;
@@ -813,19 +876,22 @@ export interface PassengerJourneySummary {
   synthetic_disclosure: string;
 }
 
-export interface PassengerJoinRequest {
-  journey_access_code: string;
-  step_free_required: boolean;
-  avoid_crowded_zones: boolean;
-}
-
-export interface PassengerJoinResponse {
-  journey: PassengerJourneySummary;
+export interface PassengerJourneysResponse {
+  journeys: PassengerJourneySummary[];
+  data_mode: "SYNTHETIC";
   synthetic_disclosure: string;
 }
 
-export interface PassengerJourneysResponse {
-  journeys: PassengerJourneySummary[];
+export interface PassengerItinerariesResponse {
+  itineraries: PassengerItineraryRecord[];
+  data_mode: "SYNTHETIC";
+  synthetic_disclosure: string;
+}
+
+export interface PassengerItineraryResponse {
+  journey: PassengerItineraryRecord;
+  data_mode: "SYNTHETIC";
+  realtime_status: string;
   synthetic_disclosure: string;
 }
 

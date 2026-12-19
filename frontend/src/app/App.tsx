@@ -385,6 +385,20 @@ export function App({
         </header>
 
         <main id="rf-main" tabIndex={-1} className="rf-stack">
+          {viewMode !== "passenger" && (
+            <nav aria-label="Railway Team Dashboard sections" className="rf-status-toolbar">
+              <div className="rf-row" style={{ flexWrap: "wrap", gap: "0.35rem" }}>
+                <button type="button" className="rf-btn" onClick={() => setViewMode("operations")}>Command Overview</button>
+                <button type="button" className="rf-btn" onClick={() => setViewMode("operations")}>Network Operations</button>
+                <button type="button" className="rf-btn" onClick={() => setViewMode("ai")}>Autonomous Intelligence</button>
+                <button type="button" className="rf-btn" onClick={() => setViewMode("studio")}>Digital Twin / Optimisation</button>
+                <button type="button" className="rf-btn" onClick={() => setViewMode("split")}>Passenger Impact</button>
+                <button type="button" className="rf-btn" onClick={() => setViewMode("operations")}>Stations &amp; Facilities</button>
+                <button type="button" className="rf-btn" onClick={() => setViewMode("ai")}>Evidence / Approvals / Audit</button>
+                <button type="button" className="rf-btn" onClick={() => setViewMode("studio")}>Data Sources &amp; Settings</button>
+              </div>
+            </nav>
+          )}
           {/* Active scenario quick bar ONLY in authorized operator/studio modes (never leak scenario_id in public Split or Passenger) */}
           {activeScenario && isOperatorAuthorized && (viewMode === "operations" || viewMode === "studio") && (
             <div className="rf-status-toolbar">

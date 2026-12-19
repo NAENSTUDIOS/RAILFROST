@@ -110,7 +110,7 @@ export function translateApiError(error: unknown): TranslatedApiError {
       title: "Passenger Account Isolation Enforced",
       userMessage: error.message,
       passengerMessage:
-        "Please sign in with your passenger account and enter your Journey Access Code to view this corridor update.",
+        "Please sign in with the passenger account that owns this journey.",
       technicalSummary: tech,
       category: "auth",
       isRetryable: false,
@@ -118,18 +118,6 @@ export function translateApiError(error: unknown): TranslatedApiError {
     };
   }
 
-  if (error.errorCode === "INVALID_JOURNEY_ACCESS_CODE") {
-    return {
-      title: "Journey Access Code Not Found",
-      userMessage: "The entered Journey Access Code does not match an active or published simulation run.",
-      passengerMessage:
-        "We could not match that Journey Access Code. Please verify the code shared by station support.",
-      technicalSummary: tech,
-      category: "validation",
-      isRetryable: false,
-      isIdempotencyConflict: false,
-    };
-  }
 
   if (error.errorCode === "SIMULATION_RUN_ALREADY_ACTIVE") {
     return {

@@ -734,6 +734,20 @@ Resources:
             ApiId: !Ref RailfrostHttpApi
             Path: /v1/stations/{stationId}/zones
             Method: GET
+        GetStationFacilities:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/stations/{stationId}/facilities
+            Method: GET
+        GetPassengerNotifications:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/passenger/notifications
+            Method: GET
+            Auth:
+              Authorizer: PassengerJwtAuthorizer
         GetOperatorOverview:
           Type: HttpApi
           Properties:

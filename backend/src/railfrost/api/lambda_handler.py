@@ -15,10 +15,12 @@ from __future__ import annotations
 import base64
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import os
+from pathlib import Path
 import re
+import zipfile
 from typing import Any
 from uuid import uuid4
 
@@ -85,9 +87,13 @@ from railfrost.repositories.dynamo_repo import DynamoDBScenarioRepository
 from railfrost.repositories.s3_fixtures import CorridorDatasetBundle, S3FixtureRepository
 from railfrost.repositories.simulation_repo import (
     SimulationRepository,
-    generate_journey_access_code,
 )
 from railfrost.schemas.simulation import CycleIncidentPlan, parse_simulation_run_config
+from railfrost.sources.gtfs_static import parse_gtfs_archive
+from railfrost.sources.schedule_catalog import (
+    GtfsScheduleCatalog,
+    ScheduleAuthorization,
+)
 from railfrost.schemas.scenario import (
     DisruptionSpec,
     PassengerRoutingPreferences,
@@ -109,6 +115,7 @@ metrics = Metrics(namespace="RAILFROST", service="railfrost-command")
 _RE_SCENARIO = re.compile(r"^/v1/scenarios/(?P<scenario_id>[^/]+)$")
 _RE_CORRIDOR = re.compile(r"^/v1/corridors/(?P<corridor_id>[^/]+)$")
 _RE_STATION_ZONES = re.compile(r"^/v1/stations/(?P<station_id>[^/]+)/zones$")
+_RE_STATION_FACILITIES = re.compile(r"^/v1/stations/(?P<station_id>[^/]+)/facilities$")
 _RE_OPERATOR_ACK = re.compile(
     r"^/v1/operator/scenarios/(?P<scenario_id>[^/]+)/acknowledge$"
 )
@@ -122,7 +129,8 @@ _RE_OPERATOR_SIM_RESUME = re.compile(
     r"^/v1(?:/operator)?/simulations/(?P<run_id>[^/]+)/resume$"
 )
 _RE_OPERATOR_SIM_RUN = re.compile(r"^/v1/operator/simulations/(?P<run_id>[^/]+)$")
-_RE_PASSENGER_JOURNEY = re.compile(r"^/v1/passenger/journeys/(?P<run_id>[^/]+)$")
+_RE_PASSENGER_JOURNEY = re.compile(r"^/v1/passenger/journeys/(?P<journey_id>[^/]+)$")
+_RE_PASSENGER_ITINERARY = re.compile(r"^/v1/passenger/itineraries/(?P<journey_id>[^/]+)$")
 
 _STATUS_MAP: tuple[tuple[type[RailfrostError], int], ...] = (
     (UnauthorizedError, 401),
@@ -184,6 +192,9 @@ class CommandRuntime:
     expected_operator_client_id: str = "operator-command-client"
     expected_passenger_client_id: str = "passenger-user-client"
     sim_repo: SimulationRepository | None = None
+    dataset_bundle_cache: Any | None = None
+    schedule_catalog: GtfsScheduleCatalog | None = None
+    scheduled_trip_lookup_fn: Callable[[str, str], Mapping[str, Any] | None] | None = None
     sim_cycle_queue_url: str | None = None
     max_daily_sim_runs: int = MAX_DAILY_SIMULATION_RUNS
     max_daily_sim_cycles: int = MAX_DAILY_SIMULATION_CYCLES
@@ -199,6 +210,14 @@ class CommandRuntime:
             dynamodb_client=self.repo.client,
             region_name=self.region_name,
         )
+
+    def get_dataset_bundle(self) -> Any:
+        """Load the validated synthetic dataset once per warm Lambda runtime."""
+        if self.dataset_bundle_cache is None:
+            self.dataset_bundle_cache = self.s3_repo.load_dataset_bundle(
+                self.expected_dataset_version
+            )
+        return self.dataset_bundle_cache
 
     @classmethod
     def from_env(
@@ -217,6 +236,11 @@ class CommandRuntime:
         event_bus_name = os.environ.get("RAILFROST_EVENT_BUS_NAME", "").strip()
         dlq_url = os.environ.get("RAILFROST_DLQ_URL", "").strip() or None
         sim_cycle_queue_url = os.environ.get("RAILFROST_SIM_CYCLE_QUEUE_URL", "").strip() or None
+        # RAILFROST product data mode is synthetic-only.
+        # The HMRL archive is retained as an unused technical reference;
+        # it must never be loaded into the passenger product runtime.
+        schedule_catalog = None
+
         expected_dataset = (
             os.environ.get("RAILFROST_DATASET_VERSION", DATASET_VERSION).strip()
             or DATASET_VERSION
@@ -287,6 +311,7 @@ class CommandRuntime:
             )
             if table_name
             else None,
+            schedule_catalog=schedule_catalog,
             sim_cycle_queue_url=sim_cycle_queue_url,
             max_daily_sim_runs=_bounded_int_env(
                 "RAILFROST_MAX_DAILY_SIM_RUNS",
@@ -1695,7 +1720,6 @@ def _handle_operator_start_simulation(
     now_utc = normalize_utc_iso8601(runtime.now_fn())
     run_id = validate_opaque_id(runtime.id_factory("sim"), "run_id")
     cycle_event_id = validate_opaque_id(runtime.id_factory("cyc"), "cycle_event_id")
-    journey_code = generate_journey_access_code()
     sim_repo = runtime.get_sim_repo()
 
     sim_repo.create_simulation_run(
@@ -1705,7 +1729,6 @@ def _handle_operator_start_simulation(
         max_cycles=max_cycles,
         interval_seconds=interval_seconds,
         initial_plan=plan.to_dict(),
-        journey_access_code=journey_code,
         first_cycle_event_id=cycle_event_id,
         max_daily_runs=runtime.max_daily_sim_runs,
         max_daily_cycles=runtime.max_daily_sim_cycles,
@@ -1768,7 +1791,6 @@ def _handle_operator_start_simulation(
         "max_cycles": max_cycles,
         "interval_seconds": interval_seconds,
         "initial_template_id": initial_template_id,
-        "journey_access_code": journey_code,
         "first_cycle_event_id": cycle_event_id,
         "queue_dispatched": bool(runtime.sim_cycle_queue_url),
     }
@@ -1876,93 +1898,124 @@ def _handle_operator_get_simulation(
     return _json_response(200, {**payload, **_sim_provenance(payload=payload, generated_at=now_utc)})
 
 
-def _handle_passenger_join_journey(
-    event: Mapping[str, Any],
-    headers: Mapping[str, str],
-    runtime: CommandRuntime,
-) -> dict[str, Any]:
-    passenger_sub = _require_passenger_jwt(event, runtime)
-    body = _parse_json_body(event, headers)
-    raw_code = str(body.get("journey_access_code") or "").strip()
-    if not raw_code:
-        raise ContractValidationError(
-            "MISSING_JOURNEY_ACCESS_CODE",
-            "Journey Access Code is required to attach this passenger account to a published run.",
-        )
-    step_free = bool(body.get("step_free_required", True))
-    avoid_crowded = bool(body.get("avoid_crowded_zones", True))
-    now_utc = normalize_utc_iso8601(runtime.now_fn())
+def _sanitize_passenger_journey_record(record: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in record.items()
+        if key not in {"PK", "SK", "passenger_sub", "expires_at"}
+    }
 
-    sim_repo = runtime.get_sim_repo()
-    saved = sim_repo.join_passenger_journey(
-        passenger_sub=passenger_sub,
-        journey_access_code=raw_code,
-        step_free_required=step_free,
-        avoid_crowded_zones=avoid_crowded,
-        now_utc=now_utc,
-    )
-    meta = sim_repo.get_simulation_run_meta(str(saved["run_id"]))
-    journey = _sanitize_passenger_run_summary(meta, joined_record=saved)
-    return _json_response(
-        200,
-        {
-            "journey": journey,
-            "synthetic_disclosure": journey["synthetic_disclosure"],
-        },
+
+def _is_synthetic_passenger_itinerary(record: Mapping[str, Any]) -> bool:
+    """Return true only when every itinerary leg has synthetic provenance."""
+    legs = record.get("legs")
+    if not isinstance(legs, list) or not legs:
+        return False
+
+    return all(
+        isinstance(leg, Mapping)
+        and str(leg.get("source_id", "")).strip().upper().startswith("SYNTHETIC_")
+        for leg in legs
     )
 
 
 def _handle_passenger_list_journeys(
     event: Mapping[str, Any], runtime: CommandRuntime
 ) -> dict[str, Any]:
-    passenger_sub = _require_passenger_jwt(event, runtime)
-    sim_repo = runtime.get_sim_repo()
-    joined_items = sim_repo.list_passenger_journeys(passenger_sub=passenger_sub)
-    journeys: list[dict[str, Any]] = []
-    for item in joined_items:
-        run_id = str(item.get("run_id", ""))
-        if not run_id:
-            continue
-        try:
-            meta = sim_repo.get_simulation_run_meta(run_id)
-        except ResourceNotFoundError:
-            continue
-        journeys.append(_sanitize_passenger_run_summary(meta, joined_record=item))
+    """List disruption-linked journeys, independently from saved itineraries."""
+    _require_passenger_jwt(event, runtime)
 
+    # No passenger-to-disruption association repository exists yet.
+    # Do not misrepresent saved itineraries as disruption memberships.
     return _json_response(
         200,
         {
-            "journeys": journeys,
+            "journeys": [],
+            "data_mode": "SYNTHETIC",
             "synthetic_disclosure": (
-                "Synthetic corridor demonstration updates only; not live Indian Railways, NTES, or CRIS feeds."
+                "Synthetic railway simulation only. No live railway data is used. "
+                "No disruption-linked journeys are currently associated with this account."
             ),
         },
     )
 
 
 def _handle_passenger_get_journey(
-    run_id: str, event: Mapping[str, Any], runtime: CommandRuntime
+    journey_id: str, event: Mapping[str, Any], runtime: CommandRuntime
+) -> dict[str, Any]:
+    """Read a disruption-linked journey, not a saved passenger itinerary."""
+    _require_passenger_jwt(event, runtime)
+    validate_opaque_id(journey_id, field_name="journeyId")
+
+    raise ForbiddenError(
+        "PASSENGER_JOURNEY_NOT_OWNED",
+        "This passenger account does not own a linked synthetic disruption journey.",
+    )
+
+
+def _handle_passenger_list_itineraries(
+    event: Mapping[str, Any], runtime: CommandRuntime
 ) -> dict[str, Any]:
     passenger_sub = _require_passenger_jwt(event, runtime)
-    clean_run_id = validate_opaque_id(run_id, field_name="runId")
-    sim_repo = runtime.get_sim_repo()
-    joined_items = sim_repo.list_passenger_journeys(passenger_sub=passenger_sub)
-    matched_join = next(
-        (item for item in joined_items if str(item.get("run_id")) == clean_run_id),
-        None,
+
+    saved = runtime.get_sim_repo().list_passenger_journeys(
+        passenger_sub=passenger_sub
     )
-    if matched_join is None:
-        raise ForbiddenError(
-            "PASSENGER_JOURNEY_NOT_JOINED",
-            "This passenger account has not joined the requested journey run.",
-        )
-    meta = sim_repo.get_simulation_run_meta(clean_run_id)
-    journey = _sanitize_passenger_run_summary(meta, joined_record=matched_join)
+
+    itineraries = [
+        _sanitize_passenger_journey_record(item)
+        for item in saved
+        if _is_synthetic_passenger_itinerary(item)
+    ]
+
     return _json_response(
         200,
         {
-            "journey": journey,
-            "synthetic_disclosure": journey["synthetic_disclosure"],
+            "itineraries": itineraries,
+            "data_mode": "SYNTHETIC",
+            "synthetic_disclosure": (
+                "Synthetic railway schedules and passenger itineraries only. "
+                "No live railway data or real passenger travel records are used."
+            ),
+        },
+    )
+
+
+def _handle_passenger_get_itinerary(
+    journey_id: str, event: Mapping[str, Any], runtime: CommandRuntime
+) -> dict[str, Any]:
+    passenger_sub = _require_passenger_jwt(event, runtime)
+    clean_journey_id = validate_opaque_id(
+        journey_id, field_name="journeyId"
+    )
+
+    journey = runtime.get_sim_repo().get_passenger_journey(
+        passenger_sub=passenger_sub,
+        journey_id=clean_journey_id,
+    )
+
+    if journey is None:
+        raise ForbiddenError(
+            "PASSENGER_JOURNEY_NOT_OWNED",
+            "This passenger account does not own the requested itinerary.",
+        )
+
+    if not _is_synthetic_passenger_itinerary(journey):
+        raise ForbiddenError(
+            "SYNTHETIC_ITINERARY_REQUIRED",
+            "Only synthetic railway itineraries are available through this API.",
+        )
+
+    return _json_response(
+        200,
+        {
+            "journey": _sanitize_passenger_journey_record(journey),
+            "data_mode": "SYNTHETIC",
+            "realtime_status": "UNAVAILABLE",
+            "synthetic_disclosure": (
+                "Synthetic railway schedule and itinerary. "
+                "This is not a live railway journey."
+            ),
         },
     )
 
@@ -2216,11 +2269,36 @@ def _route_request(
             405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for network advance."
         )
 
+    facilities_match = _RE_STATION_FACILITIES.match(path)
+    if facilities_match is not None:
+        if method == "GET":
+            return _handle_get_station_facilities(facilities_match.group("station_id"), runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for station facilities."
+        )
+
+    if path == "/v1/passenger/notifications":
+        if method == "GET":
+            return _handle_passenger_notifications(event, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for passenger notifications."
+        )
+
     if path == "/v1/passenger/services":
         if method == "GET":
             return _handle_passenger_search_services(event, runtime)
         return _error_response(
             405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for passenger services."
+        )
+
+    if path == "/v1/passenger/itineraries":
+        if method == "GET":
+            return _handle_passenger_list_itineraries(event, runtime)
+        if method == "POST":
+            return _handle_passenger_select_journey(event, headers, runtime)
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED",
+            message="Method not allowed for passenger itineraries."
         )
 
     if path == "/v1/passenger/journeys/select":
@@ -2231,10 +2309,9 @@ def _route_request(
         )
 
     if path == "/v1/passenger/journeys/join":
-        if method == "POST":
-            return _handle_passenger_join_journey(event, headers, runtime)
+        _require_passenger_jwt(event, runtime)
         return _error_response(
-            405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for passenger join."
+            404, error_code="ROUTE_NOT_FOUND", message="Requested API route does not exist."
         )
 
     if path == "/v1/passenger/journeys":
@@ -2244,10 +2321,21 @@ def _route_request(
             405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for passenger journeys."
         )
 
+    match_pax_itinerary = _RE_PASSENGER_ITINERARY.match(path)
+    if match_pax_itinerary:
+        if method == "GET":
+            return _handle_passenger_get_itinerary(
+                match_pax_itinerary.group("journey_id"), event, runtime
+            )
+        return _error_response(
+            405, error_code="METHOD_NOT_ALLOWED",
+            message="Method not allowed for passenger itinerary."
+        )
+
     match_pax_run = _RE_PASSENGER_JOURNEY.match(path)
     if match_pax_run:
         if method == "GET":
-            return _handle_passenger_get_journey(match_pax_run.group("run_id"), event, runtime)
+            return _handle_passenger_get_journey(match_pax_run.group("journey_id"), event, runtime)
         return _error_response(
             405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for passenger journey."
         )
@@ -2258,7 +2346,7 @@ def _route_request(
 
 
 _DEFAULT_RUNTIME: CommandRuntime | None = None
-_DEFAULT_RUNTIME_SIGNATURE: tuple[str, str, str, str, str] | None = None
+_DEFAULT_RUNTIME_SIGNATURE: tuple[str, ...] | None = None
 
 
 def _get_default_runtime() -> CommandRuntime:
@@ -2269,6 +2357,14 @@ def _get_default_runtime() -> CommandRuntime:
         os.environ.get("RAILFROST_FIXTURES_BUCKET", "").strip(),
         os.environ.get("RAILFROST_EVENT_BUS_NAME", "").strip(),
         os.environ.get("RAILFROST_SIM_CYCLE_QUEUE_URL", "").strip(),
+        os.environ.get("RAILFROST_GTFS_FEED_PATH", "").strip(),
+        os.environ.get("RAILFROST_GTFS_SOURCE_ID", "").strip(),
+        os.environ.get("RAILFROST_GTFS_SOURCE_NAME", "").strip(),
+        os.environ.get("RAILFROST_GTFS_LICENSE_REFERENCE", "").strip(),
+        os.environ.get("RAILFROST_GTFS_ATTRIBUTION", "").strip(),
+        os.environ.get("RAILFROST_GTFS_AUTHORIZATION_STATUS", "").strip(),
+        os.environ.get("RAILFROST_GTFS_AUTHORIZATION_EVIDENCE", "").strip(),
+        os.environ.get("RAILFROST_GTFS_AUTHORIZATION_REVIEWED_AT", "").strip(),
     )
     if _DEFAULT_RUNTIME is None or _DEFAULT_RUNTIME_SIGNATURE != sig:
         _DEFAULT_RUNTIME = CommandRuntime.from_env()
@@ -2397,65 +2493,677 @@ def _handle_operator_advance_network(
     return _json_response(200, payload)
 
 
-def _handle_passenger_search_services(event: Mapping[str, Any], runtime: CommandRuntime) -> dict[str, Any]:
-    from dataclasses import asdict
-    from railfrost.network.models import TrainClass
 
-    _require_passenger_jwt(event, runtime)
+def _build_synthetic_passenger_schedule(
+    runtime: CommandRuntime, service_date: str
+) -> tuple[Any, list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Build date-specific passenger schedule records from synthetic fixtures."""
+    from datetime import date as date_type, datetime, time, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    from railfrost.network.synthetic_timetable import generate_synthetic_timetable
+
+    bundle = runtime.get_dataset_bundle()
     now_utc = normalize_utc_iso8601(runtime.now_fn())
-    net = _get_or_init_network_state(now_utc)
-    pax_classes = {TrainClass.PASSENGER_EXPRESS.value, TrainClass.PASSENGER_MEMU.value}
-    services = [
-        {
-            "service_id": svc.service_id,
-            "train_number": svc.train_number,
-            "service_name": svc.service_name,
-            "train_class": svc.train_class.value,
-            "origin_station_id": svc.origin_station_id,
-            "destination_station_id": svc.destination_station_id,
-            "stops": [asdict(st) for st in svc.stops],
-            "train_run_id": f"RUN-{net['clock'].service_date}-{svc.service_id}",
-            "data_mode": "DEMO_DATA",
+
+    timetable = generate_synthetic_timetable(
+        bundle.services,
+        service_date,
+        generated_at_utc=now_utc,
+        evaluated_at_utc=now_utc,
+        schedule_version="synthetic-timetable-v1",
+        timezone_name="Asia/Kolkata",
+    )
+
+    zone = ZoneInfo(timetable.timezone)
+    midnight = datetime.combine(
+        date_type.fromisoformat(service_date), time.min, tzinfo=zone
+    )
+
+    def as_utc(seconds: int | None) -> str | None:
+        if seconds is None:
+            return None
+        value = midnight + timedelta(seconds=seconds)
+        return value.astimezone(timezone.utc).isoformat(
+            timespec="seconds"
+        ).replace("+00:00", "Z")
+
+    station_names: dict[str, str] = {}
+    station_document = getattr(bundle, "stations", {})
+    if isinstance(station_document, Mapping):
+        for station in station_document.get("stations", []):
+            if isinstance(station, Mapping):
+                station_id = station.get("station_id")
+                station_name = station.get("station_name")
+                if isinstance(station_id, str) and isinstance(station_name, str):
+                    station_names[station_id] = station_name
+
+    trips_by_id = {item.trip_id: item for item in timetable.trips}
+    instances_by_trip = {
+        item.trip_id: item for item in timetable.trip_instances
+    }
+
+    services: list[dict[str, Any]] = []
+    lookup: dict[str, dict[str, Any]] = {}
+
+    for trip_id, scheduled_trip in trips_by_id.items():
+        instance = instances_by_trip[trip_id]
+        stops: list[dict[str, Any]] = []
+
+        for stop_time in timetable.stop_times_for_trip(trip_id):
+            arrival = as_utc(stop_time.arrival_seconds)
+            departure = as_utc(stop_time.departure_seconds)
+            stops.append({
+                "stop_id": stop_time.stop_id,
+                "stop_sequence": stop_time.stop_sequence,
+                "station_name": station_names.get(
+                    stop_time.stop_id, stop_time.stop_id
+                ),
+                "arrival_utc": arrival,
+                "departure_utc": departure,
+                "scheduled_arrival_utc": arrival,
+                "scheduled_departure_utc": departure,
+            })
+
+        first_departure = next(
+            (item["departure_utc"] for item in stops if item["departure_utc"]),
+            None,
+        )
+        final_arrival = next(
+            (item["arrival_utc"] for item in reversed(stops) if item["arrival_utc"]),
+            None,
+        )
+
+        record = {
+            "trip_instance_id": instance.trip_instance_id,
+            "trip_id": scheduled_trip.trip_id,
+            "service_id": scheduled_trip.service_id,
+            "route_id": scheduled_trip.route_id,
+            "service_date": timetable.service_date,
+            "schedule_status": instance.status,
+            "source_id": instance.source_id,
+            "schedule_version": instance.schedule_version,
+            "timezone": instance.timezone,
+            "departure_utc": first_departure,
+            "arrival_utc": final_arrival,
+            "departure_time_utc": first_departure,
+            "arrival_time_utc": final_arrival,
+            "origin_station_id": stops[0]["stop_id"],
+            "origin_station_name": stops[0]["station_name"],
+            "destination_station_id": stops[-1]["stop_id"],
+            "destination_station_name": stops[-1]["station_name"],
+            "stops": stops,
+            "schedule_provenance": timetable.provenance(),
         }
-        for svc in net["services"].values()
-        if svc.train_class.value in pax_classes
-    ]
-    return _json_response(200, {"services": services, "data_mode": "DEMO_DATA"})
+        services.append(record)
+        lookup[instance.trip_instance_id] = record
+
+    services.sort(
+        key=lambda item: (
+            item.get("departure_utc") or "",
+            item["service_id"],
+        )
+    )
+    return timetable, services, lookup
+
+
+def _handle_passenger_search_services(
+    event: Mapping[str, Any], runtime: CommandRuntime
+) -> dict[str, Any]:
+    _require_passenger_jwt(event, runtime)
+
+    query = event.get("queryStringParameters") or {}
+    if not isinstance(query, Mapping):
+        raise ContractValidationError(
+            "INVALID_SEARCH_QUERY",
+            "Passenger service search parameters must be an object.",
+        )
+
+    raw_service_date = query.get("service_date")
+    if not isinstance(raw_service_date, str) or not raw_service_date.strip():
+        raise ContractValidationError(
+            "MISSING_SERVICE_DATE",
+            "service_date is required and must use YYYY-MM-DD.",
+        )
+
+    try:
+        parsed_service_date = date.fromisoformat(raw_service_date)
+        if parsed_service_date.isoformat() != raw_service_date:
+            raise ValueError("Expected YYYY-MM-DD.")
+    except (TypeError, ValueError) as exc:
+        raise ContractValidationError(
+            "INVALID_SERVICE_DATE",
+            "service_date must use YYYY-MM-DD.",
+        ) from exc
+
+    raw_limit = query.get("limit", "20")
+    try:
+        if isinstance(raw_limit, bool):
+            raise ValueError("Invalid limit.")
+        limit = int(raw_limit)
+    except (TypeError, ValueError) as exc:
+        raise ContractValidationError(
+            "INVALID_QUERY_LIMIT",
+            "limit must be an integer between 1 and 100.",
+        ) from exc
+
+    if not 1 <= limit <= 100:
+        raise ContractValidationError(
+            "INVALID_QUERY_LIMIT",
+            "limit must be an integer between 1 and 100.",
+        )
+
+    from railfrost.domain.exceptions import DatasetLoadError
+
+    try:
+        timetable, services, _ = _build_synthetic_passenger_schedule(
+            runtime, parsed_service_date.isoformat()
+        )
+    except DatasetLoadError:
+        # Keep the established API contract: the search itself succeeds,
+        # but unavailable synthetic fixtures produce no service results.
+        return _json_response(
+            200,
+            {
+                "services": [],
+                "data_mode": "SYNTHETIC",
+                "availability_status": "SYNTHETIC_SCHEDULES_NOT_READY",
+                "message": (
+                    "The synthetic timetable dataset is not configured or "
+                    "available. No real railway timetable feeds are used."
+                ),
+            },
+        )
+
+        timetable, services, _ = _build_synthetic_passenger_schedule(
+            runtime, parsed_service_date.isoformat()
+        )
+    except DatasetLoadError:
+        return _error_response(
+            503,
+            error_code="SYNTHETIC_DATASET_UNAVAILABLE",
+            message="The server-owned synthetic railway dataset is unavailable.",
+        )
+
+    return _json_response(
+        200,
+        {
+            "services": services[:limit],
+            "data_mode": "SYNTHETIC",
+            "availability_status": "AVAILABLE" if services else "NO_SERVICES",
+            "schedule_provenance": timetable.provenance(),
+            "synthetic_disclosure": (
+                "Generated synthetic timetable for the requested service date. "
+                "No real railway feeds, schedules, or passenger records are used."
+            ),
+        },
+    )
 
 
 def _handle_passenger_select_journey(
     event: Mapping[str, Any], headers: Mapping[str, str], runtime: CommandRuntime
 ) -> dict[str, Any]:
-    from railfrost.network.timetable_engine import recalculate_passenger_journeys
-
-    pax_sub = _require_passenger_jwt(event, runtime)
+    passenger_sub = _require_passenger_jwt(event, runtime)
     body = _parse_json_body(event, headers)
-    train_run_id = str(body.get("train_run_id") or "").strip()
-    origin_station_id = str(body.get("origin_station_id") or "").strip()
-    destination_station_id = str(body.get("destination_station_id") or "").strip()
-    if not train_run_id or not origin_station_id or not destination_station_id:
+
+    if "passenger_sub" in body:
         raise ContractValidationError(
-            "MISSING_JOURNEY_FIELDS",
-            "train_run_id, origin_station_id, and destination_station_id are required.",
+            "CLIENT_PASSENGER_ID_FORBIDDEN",
+            "Passenger identity is derived from the authenticated session.",
         )
+
+    raw_legs = body.get("legs")
+    if raw_legs is None:
+        raw_legs = [body]
+
+    if not isinstance(raw_legs, list) or not 1 <= len(raw_legs) <= 25:
+        raise ContractValidationError(
+            "INVALID_JOURNEY_LEGS",
+            "A journey must contain between 1 and 25 scheduled legs.",
+        )
+
+    generated_schedules_by_date: dict[
+        str, tuple[Any, list[dict[str, Any]], dict[str, dict[str, Any]]]
+    ] = {}
+    leg_timing_by_id: dict[str, dict[str, Any]] = {}
+    normalized_legs: list[dict[str, Any]] = []
+
+    for index, raw in enumerate(raw_legs, 1):
+        if not isinstance(raw, Mapping):
+            raise ContractValidationError(
+                "INVALID_JOURNEY_LEG",
+                f"Journey leg {index} must be an object.",
+            )
+
+        if "passenger_sub" in raw:
+            raise ContractValidationError(
+                "CLIENT_PASSENGER_ID_FORBIDDEN",
+                "Passenger identity is derived from the authenticated session.",
+            )
+
+        required = (
+            "trip_instance_id",
+            "service_date",
+            "board_stop_id",
+            "board_stop_sequence",
+            "alight_stop_id",
+            "alight_stop_sequence",
+        )
+        if any(field not in raw for field in required):
+            raise ContractValidationError(
+                "MISSING_JOURNEY_FIELDS",
+                f"Journey leg {index} is missing required trip or stop fields.",
+            )
+
+        trip_id = validate_opaque_id(
+            str(raw["trip_instance_id"]), "trip_instance_id"
+        )
+
+        try:
+            service_date = date.fromisoformat(str(raw["service_date"])).isoformat()
+            if service_date != raw["service_date"]:
+                raise ValueError("Date must use YYYY-MM-DD.")
+        except (TypeError, ValueError) as exc:
+            raise ContractValidationError(
+                "INVALID_SERVICE_DATE",
+                "service_date must use YYYY-MM-DD.",
+            ) from exc
+
+        board_stop = validate_opaque_id(
+            str(raw["board_stop_id"]), "board_stop_id"
+        )
+        alight_stop = validate_opaque_id(
+            str(raw["alight_stop_id"]), "alight_stop_id"
+        )
+
+        board_seq = raw["board_stop_sequence"]
+        alight_seq = raw["alight_stop_sequence"]
+
+        if (
+            isinstance(board_seq, bool)
+            or not isinstance(board_seq, int)
+            or board_seq < 1
+            or isinstance(alight_seq, bool)
+            or not isinstance(alight_seq, int)
+            or alight_seq <= board_seq
+        ):
+            raise ContractValidationError(
+                "INVALID_STOP_SEQUENCE",
+                "Boarding and alighting stop sequences must be positive and ordered.",
+            )
+
+        if runtime.scheduled_trip_lookup_fn is not None:
+            trip = runtime.scheduled_trip_lookup_fn(trip_id, service_date)
+        elif runtime.schedule_catalog is not None and runtime.schedule_catalog.is_publishable:
+            trip = runtime.schedule_catalog.lookup_trip_instance(
+                trip_id, service_date
+            )
+        else:
+            if service_date not in generated_schedules_by_date:
+                from railfrost.domain.exceptions import DatasetLoadError
+                try:
+                    generated_schedules_by_date[service_date] = (
+                        _build_synthetic_passenger_schedule(runtime, service_date)
+                    )
+                except DatasetLoadError:
+                    return _error_response(
+                        503,
+                        error_code="SYNTHETIC_DATASET_UNAVAILABLE",
+                        message="The server-owned synthetic railway dataset is unavailable.",
+                    )
+            trip = generated_schedules_by_date[service_date][2].get(trip_id)
+
+        if not isinstance(trip, Mapping) or trip.get("trip_instance_id") != trip_id:
+            raise ResourceNotFoundError(
+                "TRIP_INSTANCE_NOT_FOUND",
+                f"Scheduled trip for journey leg {index} was not found.",
+            )
+
+        if (
+            trip.get("service_date") != service_date
+            or trip.get("schedule_status") != "SCHEDULED"
+        ):
+            raise ContractValidationError(
+                "TRIP_INSTANCE_MISMATCH",
+                f"Journey leg {index} does not match the published schedule.",
+            )
+
+        stops = trip.get("stops")
+        if not isinstance(stops, list):
+            raise ContractValidationError(
+                "INVALID_SCHEDULE_STOPS",
+                f"Journey leg {index} has no valid published stop sequence.",
+            )
+
+        stop_refs = {
+            (str(stop.get("stop_id")), stop.get("stop_sequence"))
+            for stop in stops
+            if isinstance(stop, Mapping)
+        }
+
+        if (
+            (board_stop, board_seq) not in stop_refs
+            or (alight_stop, alight_seq) not in stop_refs
+        ):
+            raise ContractValidationError(
+                "STOP_NOT_ON_TRIP",
+                f"Boarding or alighting stop for journey leg {index} is not on the selected trip.",
+            )
+
+        source_id = str(trip.get("source_id") or "").strip()
+        service_id = str(trip.get("service_id") or "").strip()
+
+        if not source_id or not service_id:
+            raise ContractValidationError(
+                "MISSING_SCHEDULE_PROVENANCE",
+                f"Journey leg {index} lacks schedule source provenance.",
+            )
+
+        if not source_id.upper().startswith("SYNTHETIC_"):
+            raise ContractValidationError(
+                "NON_SYNTHETIC_SCHEDULE_FORBIDDEN",
+                "Passenger itineraries can only use synthetic railway schedules.",
+            )
+
+        normalized_leg = {
+            "leg_id": validate_opaque_id(
+                runtime.id_factory("journey-leg"), "leg_id"
+            ),
+            "trip_instance_id": trip_id,
+            "service_id": service_id,
+            "service_date": service_date,
+            "source_id": source_id,
+            "schedule_version": str(
+                trip.get("schedule_version") or source_id
+            ),
+            "board_stop_id": board_stop,
+            "board_stop_sequence": board_seq,
+            "alight_stop_id": alight_stop,
+            "alight_stop_sequence": alight_seq,
+        }
+        normalized_legs.append(normalized_leg)
+
+        stops_by_sequence = {
+            stop.get("stop_sequence"): stop
+            for stop in stops
+            if isinstance(stop, Mapping)
+        }
+        board_timing = stops_by_sequence.get(board_seq, {})
+        alight_timing = stops_by_sequence.get(alight_seq, {})
+        leg_timing_by_id[normalized_leg["leg_id"]] = {
+            "board_departure_utc": (
+                board_timing.get("departure_utc")
+                or board_timing.get("scheduled_departure_utc")
+            ),
+            "alight_arrival_utc": (
+                alight_timing.get("arrival_utc")
+                or alight_timing.get("scheduled_arrival_utc")
+            ),
+        }
+
+    # Resolve transfer policy from the validated, server-owned synthetic dataset.
+    # Policy availability is not proof of passenger-specific connection feasibility.
+    from railfrost.domain.exceptions import DatasetLoadError
+    from railfrost.network.connection_intelligence import (
+        resolve_synthetic_transfer_policy,
+    )
+
+    services_document: dict[str, Any] = {}
+    dataset_unavailable = False
+    if len(normalized_legs) > 1:
+        try:
+            services_document = runtime.get_dataset_bundle().services
+        except DatasetLoadError:
+            # Preserve the passenger's saved itinerary, but never claim
+            # transfer feasibility when the server-owned policy is unavailable.
+            dataset_unavailable = True
+
+    connections: list[dict[str, Any]] = []
+
+    for index in range(len(normalized_legs) - 1):
+        previous = normalized_legs[index]
+        following = normalized_legs[index + 1]
+
+        if previous["alight_stop_id"] != following["board_stop_id"]:
+            raise ContractValidationError(
+                "JOURNEY_INTERCHANGE_UNVERIFIED",
+                "Adjacent journey legs must connect at the same verified stop until an authorized interchange source is configured.",
+            )
+
+        if dataset_unavailable:
+            transfer_policy = {
+                "status": "UNAVAILABLE",
+                "reason_codes": ["SYNTHETIC_DATASET_UNAVAILABLE"],
+            }
+        else:
+            transfer_policy = resolve_synthetic_transfer_policy(
+                services_document,
+                from_service_id=previous["service_id"],
+                to_service_id=following["service_id"],
+                transfer_station_id=previous["alight_stop_id"],
+            )
+
+        previous_timing = leg_timing_by_id.get(previous["leg_id"], {})
+        following_timing = leg_timing_by_id.get(following["leg_id"], {})
+        predicted_arrival_utc = previous_timing.get("alight_arrival_utc")
+        connecting_departure_utc = (
+            following_timing.get("board_departure_utc")
+            or transfer_policy.get("connecting_departure_utc")
+        )
+        available_transfer_minutes = None
+        connection_reason_codes = [
+            "INTERCHANGE_PATH_EVIDENCE_NOT_CONFIGURED",
+            "SCHEDULED_TIMING_ONLY",
+            *(transfer_policy.get("reason_codes") or []),
+        ]
+
+        if predicted_arrival_utc and connecting_departure_utc:
+            from datetime import datetime
+            arrival_dt = datetime.fromisoformat(
+                predicted_arrival_utc.replace("Z", "+00:00")
+            )
+            departure_dt = datetime.fromisoformat(
+                connecting_departure_utc.replace("Z", "+00:00")
+            )
+            scheduled_gap = (departure_dt - arrival_dt).total_seconds() / 60
+            if scheduled_gap >= 0:
+                available_transfer_minutes = int(scheduled_gap)
+            else:
+                connection_reason_codes.append(
+                    "CONNECTING_DEPARTURE_PRECEDES_ARRIVAL"
+                )
+        else:
+            connection_reason_codes.append(
+                "SCHEDULED_CONNECTION_TIMING_MISSING"
+            )
+
+        if transfer_policy.get("status") != "SCHEDULED":
+            connection_reason_codes.extend(
+                transfer_policy.get(
+                    "reason_codes", ["TRANSFER_POLICY_UNRESOLVED"]
+                )
+            )
+
+        assessment = None
+        interchange_obj = None
+        bundle_for_interchange = getattr(runtime, "dataset_bundle_cache", None)
+        interchange_map = getattr(bundle_for_interchange, "interchange_connections", None)
+        if isinstance(interchange_map, Mapping):
+            interchange_obj = interchange_map.get(
+                (previous["alight_stop_id"], previous["service_id"], following["service_id"])
+            ) or interchange_map.get(previous["alight_stop_id"])
+
+        if interchange_obj is not None:
+            from railfrost.network.connection_intelligence import assess_interchange_connection
+
+            assessment = assess_interchange_connection(
+                interchange_obj,
+                predicted_arrival_utc=predicted_arrival_utc,
+                connecting_departure_utc=connecting_departure_utc,
+                arrival_uncertainty_minutes=previous_timing.get("arrival_uncertainty_minutes", 2),
+                departure_uncertainty_minutes=following_timing.get("departure_uncertainty_minutes", 1),
+                timing_status=previous_timing.get("timing_status", "SCHEDULED"),
+                freshness_status=previous_timing.get("freshness_status", "FRESH"),
+                timing_evidence_ref=previous_timing.get("timing_evidence_ref"),
+            )
+
+        if assessment is not None:
+            conn_status = assessment.get("status", "UNKNOWN")
+            merged_reasons = list(dict.fromkeys([
+                *(assessment.get("reason_codes") or []),
+                *(transfer_policy.get("reason_codes") or []),
+            ]))
+            conn_record = {
+                "connection_id": validate_opaque_id(
+                    runtime.id_factory("journey-connection"), "connection_id"
+                ),
+                "from_leg_id": previous["leg_id"],
+                "to_leg_id": following["leg_id"],
+                "transfer_station_id": previous["alight_stop_id"],
+                "minimum_transfer_minutes": transfer_policy.get(
+                    "minimum_transfer_minutes",
+                    assessment.get("minimum_transfer_minutes", "UNKNOWN"),
+                ),
+                "available_transfer_minutes": available_transfer_minutes,
+                "conservative_transfer_minutes": assessment.get("conservative_transfer_minutes"),
+                "transfer_margin_minutes": assessment.get("transfer_margin_minutes"),
+                "risk_band": assessment.get("risk_band", "UNKNOWN"),
+                "walking_path_evidence": assessment.get("walking_path_evidence"),
+                "timing_evidence_ref": assessment.get("timing_evidence_ref"),
+                "freshness_status": assessment.get("freshness_status", "UNKNOWN"),
+                "status": conn_status,
+                "policy_status": transfer_policy.get("status", "UNKNOWN"),
+                "connecting_departure_utc": connecting_departure_utc,
+                "policy_source_id": transfer_policy.get("source_id"),
+                "policy_source_timestamp": transfer_policy.get("source_timestamp"),
+                "reason_codes": merged_reasons,
+            }
+        else:
+            conn_record = {
+                "connection_id": validate_opaque_id(
+                    runtime.id_factory("journey-connection"), "connection_id"
+                ),
+                "from_leg_id": previous["leg_id"],
+                "to_leg_id": following["leg_id"],
+                "transfer_station_id": previous["alight_stop_id"],
+                "minimum_transfer_minutes": transfer_policy.get(
+                    "minimum_transfer_minutes", "UNKNOWN"
+                ),
+                "available_transfer_minutes": available_transfer_minutes,
+                # Scheduled time is calculated, but feasibility remains UNKNOWN
+                # until the required platform-to-platform path is evidenced.
+                "status": "UNKNOWN",
+                "policy_status": transfer_policy.get("status", "UNKNOWN"),
+                "connecting_departure_utc": connecting_departure_utc,
+                "policy_source_id": transfer_policy.get("source_id"),
+                "policy_source_timestamp": transfer_policy.get("source_timestamp"),
+                "reason_codes": list(dict.fromkeys(connection_reason_codes)),
+            }
+
+        connections.append(conn_record)
+
     now_utc = normalize_utc_iso8601(runtime.now_fn())
-    net = _get_or_init_network_state(now_utc)
-    if train_run_id not in net["runs"]:
-        raise ResourceNotFoundError("TRAIN_RUN_NOT_FOUND", f"Train run '{train_run_id}' not found.")
-    journey = {
-        "journey_id": f"JRN-{pax_sub[:8]}-{train_run_id}",
-        "passenger_sub": pax_sub,
-        "train_run_id": train_run_id,
-        "origin_station_id": origin_station_id,
-        "destination_station_id": destination_station_id,
-        "travel_date": str(body.get("travel_date") or net["clock"].service_date),
-        "accessibility_status": "UNKNOWN",
-        "ticket_status": "DEMO_UNCONFIRMED",
-        "data_mode": "DEMO_DATA",
-        "selected_at_utc": now_utc,
-    }
-    recalculated = recalculate_passenger_journeys([journey], net["runs"], freshness="FRESH")[0]
-    return _json_response(200, {"journey": recalculated, "data_mode": "DEMO_DATA"})
+    journey_id = validate_opaque_id(
+        runtime.id_factory("journey"), "journey_id"
+    )
+
+    journey = runtime.get_sim_repo().save_passenger_journey_itinerary(
+        passenger_sub=passenger_sub,
+        journey_id=journey_id,
+        legs=normalized_legs,
+        connections=connections,
+        selected_at_utc=now_utc,
+    )
+
+    return _json_response(
+        201,
+        {
+            "journey": _sanitize_passenger_journey_record(journey),
+            "data_mode": "SYNTHETIC",
+            "realtime_status": "UNAVAILABLE",
+        },
+    )
+
+
+
+def _handle_get_station_facilities(
+    station_id: str, runtime: CommandRuntime
+) -> dict[str, Any]:
+    clean_station = validate_opaque_id(station_id, field_name="station_id")
+    bundle = runtime.get_dataset_bundle()
+    graph = bundle.get_station_graph(clean_station)
+    nodes = list(graph.get("nodes") or [])
+    edges = list(graph.get("edges") or [])
+
+    facilities = [
+        {
+            "facility_id": str(n.get("node_id") or f"{clean_station}-node-{idx}"),
+            "type": str(n.get("node_type") or "CONCOURSE"),
+            "step_free": bool(n.get("step_free", True)),
+            "status": str(n.get("status") or "OPERATIONAL"),
+        }
+        for idx, n in enumerate(nodes)
+    ]
+    accessibility_constraints = [
+        {
+            "edge_id": f"{e.get('from_node_id')}->{e.get('to_node_id')}",
+            "step_free": bool(e.get("step_free", False)),
+            "status": str(e.get("status") or "UNKNOWN"),
+        }
+        for e in edges
+        if not bool(e.get("step_free", True)) or str(e.get("status", "")).upper() != "OPEN"
+    ]
+
+    return _json_response(
+        200,
+        {
+            "station_id": clean_station,
+            "data_mode": "SYNTHETIC",
+            "facilities": facilities,
+            "accessibility_constraints": accessibility_constraints,
+            "synthetic_disclosure": (
+                "Synthetic station facility status and accessibility constraints only. "
+                "No live railway station telemetry is used."
+            ),
+        },
+    )
+
+
+def _handle_passenger_notifications(
+    event: Mapping[str, Any], runtime: CommandRuntime
+) -> dict[str, Any]:
+    passenger_sub = _require_passenger_jwt(event, runtime)
+    saved = runtime.get_sim_repo().list_passenger_journeys(passenger_sub=passenger_sub)
+    notifications = []
+    for item in saved:
+        if not _is_synthetic_passenger_itinerary(item):
+            continue
+        for conn in item.get("connections") or []:
+            status = str(conn.get("status") or "UNKNOWN")
+            if status in {"UNKNOWN", "AT_RISK", "STALE", "UNAVAILABLE", "REVIEW_REQUIRED"}:
+                notifications.append(
+                    {
+                        "notification_id": f"notif-{item.get('journey_id')}-{conn.get('connection_id')}",
+                        "journey_id": item.get("journey_id"),
+                        "transfer_station_id": conn.get("transfer_station_id"),
+                        "severity": "ADVISORY" if status == "UNKNOWN" else "WARNING",
+                        "connection_status": status,
+                        "reason_codes": list(conn.get("reason_codes") or []),
+                        "advisory_only": True,
+                        "data_mode": "SYNTHETIC",
+                    }
+                )
+    return _json_response(
+        200,
+        {
+            "notifications": notifications,
+            "data_mode": "SYNTHETIC",
+            "synthetic_disclosure": (
+                "Synthetic passenger-impact notifications derived from canonical synthetic state. "
+                "Advisory only; AI does not execute operational changes."
+            ),
+        },
+    )
 
 
 handler = lambda_handler
