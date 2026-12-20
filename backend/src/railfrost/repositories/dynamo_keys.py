@@ -204,3 +204,7 @@ def passenger_notification_key(passenger_sub: str, dedupe_digest: str) -> dict[s
     clean_digest = validate_opaque_id(dedupe_digest, "dedupe_digest")
     return {"PK": base["PK"], "SK": f"NOTIFICATION#{clean_digest}"}
 
+def passenger_journey_index_key() -> dict[str, str]:
+    """Return server-side index item key readable by Worker via GetItem."""
+    return {"PK": "PASSENGER_JOURNEY_INDEX", "SK": "ACTIVE"}
+

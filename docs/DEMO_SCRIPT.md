@@ -1,14 +1,21 @@
-﻿# RAILFROST — Reproducible Hackathon Demo Script
+# RAILFROST - Three-Minute Hackathon Demo Script (v3.2 Verified Flow)
 
-**Live URL:** `https://production.d30gviqwdgrf16.amplifyapp.com`
-**Data Mode:** Synthetic-only (`demo-corridor-v1`, AWS `ap-south-1`)
+All synthetic data disclosures (SYNTHETIC / IN_APP_ONLY) remain visible throughout.
 
-1. **Introduce RAILFROST & Synthetic Disclosure:** Open the live URL. Point out the `SYNTHETIC DATA` disclosure badge and the strict 2-experience switcher (*Command Center* vs. *Passenger Dashboard*).
-2. **Unlock the Railway Team Command Center:** Mint a 10-minute single-use code with `scripts/issue_operator_access_code.py` and sign in via Cognito `CUSTOM_AUTH`.
-3. **Run a Synthetic Fog Disruption:** In **Command Overview** / **Network Operations**, select a preset (e.g., *Dense Fog + Unverified Lift* or *Verified Step-Free Ramp*) and click **Run Scenario via AWS Pipeline**.
-4. **Trace the Serverless Event Lifecycle:** Show the 7-stage telemetry strip (`COMMAND_ACCEPTED` → `EventBridge` → `SQS` → `Worker Lambda` → `DynamoDB` → `SCENARIO_COMPLETED`).
-5. **Inspect the Five-Engine Assessment:** Review `FOGCAST` (delay propagation), `FOGBRIDGE` (connection risk), `PLATFORMFLOW` (station pressure), `JOURNEYGUARD` (accessibility path), and `ALERT_GATE` (publication policy).
-6. **Review Digital Twin & Advisory AI:** Open **Digital Twin / Optimisation** and **Autonomous Intelligence** to show bounded multi-cycle simulation and advisory-only ML/Bedrock outputs.
-7. **Inspect Stations & Accessibility:** Open **Stations & Facilities** (`DEMO-STN-03`). Confirm stairs are marked `Not Step-Free`, `NODE-LIFT-PF2` is `UNKNOWN / Not Step-Free`, and restricted edges show real `EDGE-*` IDs.
-8. **Verify Evidence & Audit Trail:** Open **Evidence / Approvals / Audit** to inspect the canonical SHA-256 `input_hash`, freshness status, and documented limitations.
-9. **Switch to the Passenger Portal:** Click **Passenger Dashboard**, sign in with the synthetic passenger account, refresh **Journey Alerts & Notifications**, and load **DEMO-STN-03** facilities—confirming zero operator controls or AWS/ML traces appear.
+## Verified 3-Minute Sequence
+1. **Synthetic Passenger Service (~15s):** Open Passenger Portal (https://production.d30gviqwdgrf16.amplifyapp.com/), sign in as the synthetic passenger, and view corridor services (DEMO-SVC-101, DEMO-STN-01 -> DEMO-STN-02).
+2. **Saved Passenger Journey (~15s):** Save the synthetic journey; note server-side JWT sub ownership (PASSENGER#<sub>) and index registration.
+3. **Operator Sign-In (~15s):** Sign out and sign in as the authorised operator.
+4. **Create Synthetic Disruption (~15s):** Submit a winter-fog disruption targeting DEMO-SVC-101 / DEMO-STN-01 via POST /v1/scenarios (HTTP 202).
+5. **AWS Event Lifecycle (~20s):** Show API Gateway -> Command Lambda -> EventBridge -> SQS -> Worker Lambda -> DynamoDB.
+6. **Five-Engine Results (~25s):** Inspect FOGCAST, FOGBRIDGE, PLATFORMFLOW, JOURNEYGUARD, and ALERT_GATE outputs (including freshness/limitations or NOT_APPLICABLE).
+7. **Server-Side Journey Resolution (~15s):** Explain that Worker resolves intersecting saved journeys from PASSENGER_JOURNEY_INDEX via GetItem (no Scan, least-privilege IAM).
+8. **ALERT_GATE Decision (~15s):** Show the deterministic policy decision (PASSENGER_INFO / STATUS_ONLY / REVIEW_REQUIRED / SUPPRESS); note AI/ML is advisory-only.
+9. **Idempotent Persistence (~15s):** Highlight persist_passenger_notifications_idempotent (AVAILABLE_IN_PORTAL, IN_APP_ONLY, SHA-256 dedupe on SQS replay).
+10. **Return to Passenger Account (~10s):** Sign back in as the passenger and refresh.
+11. **Persisted Passenger Notification (~15s):** Open notifications (GET /v1/passenger/notifications) showing the canonical persisted alert bound to the passenger's sub.
+12. **Evidence & Audit (~10s):** Show evidence refs (SCENARIO#<id>#ENGINE#ALERT_GATE, RESULT#SUMMARY) and synthetic disclosure.
+
+## Alternative Narration (Non-Actionable Outcomes)
+- **If REVIEW_REQUIRED:** Explain that stale/conflicting evidence triggered REVIEW_REQUIRED; the operator audit retains the decision while unverified actionable advice is withheld from passengers.
+- **If SUPPRESS:** Explain that ALERT_GATE returned SUPPRESS, so the worker skipped notification persistence and the Passenger Portal shows no fabricated alert.

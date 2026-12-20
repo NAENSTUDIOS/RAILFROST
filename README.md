@@ -110,12 +110,12 @@ Statuses follow strict truthfulness classification across [`MASTER_PROGRESS.md`]
 ### Run Verified Local Checks (Zero AWS Calls)
 
 ```powershell
-# Backend tests (131 unittest cases: 5 engines, contracts, Botocore Stubber, Powertools idempotency, worker/API, v3/3.1 fault-injection)
+# Backend tests (218 pytest cases (including 9 worker notification regression tests): 5 engines, contracts, Botocore Stubber, Powertools idempotency, worker/API, v3/3.1 fault-injection)
 $env:PYTHONPATH = "backend/src"
 .\.venv\Scripts\python.exe -m unittest discover -s backend/tests -p "test_*.py" -v
 .\.venv\Scripts\python.exe scripts/validate_phase1.py
 
-# Frontend typecheck, Vitest suite (26 tests), and production bundle
+# Frontend typecheck, Vitest suite (32 tests), and production bundle
 npm --prefix frontend run typecheck
 npm --prefix frontend run test
 npm --prefix frontend run build
@@ -147,3 +147,11 @@ Licensed under the [MIT License](LICENSE) (`NAENSTUDIOS`).
 * **Two-Experience Architecture:** Enterprise Deep-Navy **Railway Team Command Center** (8 independent sections) + mobile-first **Passenger Portal** (5-tab bottom navigation, zero operator/AWS trace leakage).
 * **Verified Correctness & Security:** `209/209` backend tests and `32/32` frontend tests passing; semantically verified station accessibility (`step_free: false` on stairs and `UNKNOWN` lifts, real `EDGE-*` IDs); live Cognito `CUSTOM_AUTH` / `SRP` isolation and DynamoDB idempotency verified in `ap-south-1`.
 * **Handover Docs:** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md), and [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
+
+### v3.2 Final Release Blocker Closure (Worker Notifications, Idempotency & Security)
+- **Two Product Experiences:** Passenger Portal (Cognito passenger group, saved journeys & in-app notifications scoped strictly by JWT sub) and Operator Command Center (Cognito operator group, scenario submission, five-engine telemetry & audit).
+- **Synthetic Data Policy:** All timetables, disruptions, and notifications are strictly SYNTHETIC (ESTIMATED_SIMULATION / advisory-only). No live railway feeds or autonomous controls exist.
+- **Five-Engine & Worker Notification Flow:** Every scenario runs FOGCAST -> FOGBRIDGE -> PLATFORMFLOW -> JOURNEYGUARD -> ALERT_GATE (preserving explicit NOT_APPLICABLE, UNKNOWN, STALE, or REVIEW_REQUIRED states). After persisting scenario/engine results, worker_handler.py resolves intersecting saved journeys server-side via GetItem on PASSENGER_JOURNEY_INDEX (zero IAM/GSI changes) and calls persist_passenger_notifications_idempotent for eligible outcomes (PASSENGER_INFO, ACTIONABLE, STATUS_ONLY).
+- **ALERT_GATE & Idempotency:** SUPPRESS never invokes notification persistence. REVIEW_REQUIRED remains distinct and withholds unapproved actionable guidance. Deterministic SHA-256 keys with ConditionExpression="attribute_not_exists(PK)" prevent duplicate alerts on SQS replay; persistence failures propagate as SQS batchItemFailures for safe retry.
+- **Verification State:** Backend pytest: 218 passed (9 new notification/isolation/replay tests). Frontend: tsc --noEmit (0 errors), 32/32 Vitest passed, vite build succeeded (index-Dlb3iSkt.js, index-DltK_sIE.css). Production AWS (ap-south-1, railfrost-demo): API Gateway returns HTTP 401 for unauthenticated /v1/passenger/{services,notifications}; Amplify serves the current bundle.
+- **Known Limitations:** No Playwright/Cypress browser E2E runner is installed; Scenarios A-E are verified via local integration tests. Notifications are in-app only (AVAILABLE_IN_PORTAL / IN_APP_ONLY).

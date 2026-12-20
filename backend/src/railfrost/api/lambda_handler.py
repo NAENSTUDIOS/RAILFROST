@@ -3244,8 +3244,29 @@ def _handle_passenger_notifications(
     event: Mapping[str, Any], runtime: CommandRuntime
 ) -> dict[str, Any]:
     passenger_sub = _require_passenger_jwt(event, runtime)
-    saved = runtime.get_sim_repo().list_passenger_journeys(passenger_sub=passenger_sub)
-    notifications = []
+    sim_repo = runtime.get_sim_repo()
+    persisted_items = sim_repo.list_passenger_notifications(passenger_sub=passenger_sub)
+    saved = sim_repo.list_passenger_journeys(passenger_sub=passenger_sub)
+    notifications = [
+        {
+            "notification_id": item.get("notification_id"),
+            "journey_id": item.get("journey_id"),
+            "scenario_id": item.get("scenario_id"),
+            "cycle_id": item.get("cycle_id"),
+            "decision": item.get("decision"),
+            "severity": "INFO" if item.get("decision") == "STATUS_ONLY" else "WARNING",
+            "message": item.get("message") or item.get("reason") or "",
+            "reason": item.get("reason") or "",
+            "affected_legs": list(item.get("affected_legs") or []),
+            "evidence_refs": list(item.get("evidence_refs") or []),
+            "status": item.get("status") or "AVAILABLE_IN_PORTAL",
+            "delivery_channel": item.get("delivery_channel") or "IN_APP_ONLY",
+            "created_at": item.get("created_at"),
+            "advisory_only": True,
+            "data_mode": "SYNTHETIC",
+        }
+        for item in persisted_items
+    ]
     for item in saved:
         if not _is_synthetic_passenger_itinerary(item):
             continue

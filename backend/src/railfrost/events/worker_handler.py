@@ -61,6 +61,7 @@ from railfrost.provenance.freshness import format_utc_iso8601, normalize_utc_iso
 from railfrost.provenance.hashing import canonical_json_dumps
 from railfrost.repositories.dynamo_keys import POWERTOOLS_IDEMPOTENCY_PK
 from railfrost.repositories.dynamo_repo import DynamoDBScenarioRepository
+from railfrost.repositories.simulation_repo import SimulationRepository
 from railfrost.repositories.s3_fixtures import S3FixtureRepository
 from railfrost.schemas.scenario import (
     ScenarioContext,
@@ -465,6 +466,14 @@ def _execute_validated_event(
     )
 
     decision = str(bundle.alert_gate.result.get("decision", "UNKNOWN"))
+    notification_summary = _dispatch_canonical_passenger_notifications(
+        runtime,
+        context=context,
+        bundle=bundle,
+        scenario_id=scenario_id,
+        event_id=event_id,
+        completed_at_utc=completed_at_utc,
+    )
     logger.info(
         "Worker execution and persistence completed",
         extra={
@@ -490,7 +499,123 @@ def _execute_validated_event(
         "state": "COMPLETE",
         "input_hash": bundle.provenance.input_hash,
         "alert_gate_decision": decision,
+        "passenger_notifications": notification_summary,
         "duration_ms": duration_ms,
+    }
+
+
+def _dispatch_canonical_passenger_notifications(
+    runtime: WorkerRuntime,
+    *,
+    context: ScenarioContext,
+    bundle: Any,
+    scenario_id: str,
+    event_id: str,
+    completed_at_utc: str,
+) -> dict[str, Any]:
+    """Resolve saved passenger journeys server-side and persist canonical ALERT_GATE notifications."""
+    sim_repo = getattr(runtime, "sim_repo", None) or SimulationRepository(
+        table_name=runtime.repo.table_name,
+        dynamodb_client=runtime.repo.client,
+        region_name=runtime.region_name,
+    )
+    decision = str(bundle.alert_gate.result.get("decision", "UNKNOWN"))
+    notification_eligible = bool(bundle.alert_gate.result.get("notification_eligible", False))
+    reason_codes = [str(r) for r in (bundle.alert_gate.result.get("reason_codes") or [])]
+    reason = ", ".join(reason_codes) if reason_codes else str(bundle.alert_gate.explanation or "")
+
+    indexed_journeys = sim_repo.list_indexed_passenger_journeys()
+    disrupted_services = {
+        str(s).strip()
+        for s in (
+            getattr(context.transfer_requirements, "from_service_id", None),
+            getattr(context.transfer_requirements, "to_service_id", None),
+        )
+        if s
+    }
+    disrupted_stops = {
+        str(s).strip()
+        for s in (
+            getattr(context.transfer_requirements, "transfer_station_id", None),
+            getattr(context.station_graph_ref, "station_id", None),
+        )
+        if s
+    }
+
+    matched = 0
+    persisted = 0
+    duplicates = 0
+    suppressed = 0
+    notification_ids: list[str] = []
+
+    conn_notice = bundle.alert_gate.result.get("connection_notice") or {}
+    route_guidance = bundle.alert_gate.result.get("route_guidance") or {}
+    safe_message = str(
+        conn_notice.get("summary")
+        or route_guidance.get("note")
+        or bundle.alert_gate.explanation
+        or f"Canonical synthetic rail alert status: {decision}."
+    )
+    evidence_refs = [
+        f"SCENARIO#{scenario_id}#ENGINE#ALERT_GATE",
+        f"SCENARIO#{scenario_id}#RESULT#SUMMARY",
+    ]
+
+    for entry in indexed_journeys:
+        passenger_sub = str(entry.get("passenger_sub") or "").strip()
+        journey_id = str(entry.get("journey_id") or "").strip()
+        if not passenger_sub or not journey_id:
+            continue
+
+        legs = list(entry.get("legs") or [])
+        affected_legs = [
+            leg
+            for leg in legs
+            if str(leg.get("service_id") or "").strip() in disrupted_services
+            or str(leg.get("board_stop_id") or "").strip() in disrupted_stops
+            or str(leg.get("alight_stop_id") or "").strip() in disrupted_stops
+        ]
+        if not affected_legs:
+            entry_services = {str(s).strip() for s in (entry.get("service_ids") or [])}
+            entry_stops = {str(s).strip() for s in (entry.get("stop_ids") or [])}
+            if not (entry_services & disrupted_services) and not (entry_stops & disrupted_stops):
+                continue
+
+        matched += 1
+        # SUPPRESS never invokes notification persistence.
+        if decision == "SUPPRESS":
+            suppressed += 1
+            continue
+        # Only persist when ALERT_GATE policy permits passenger-facing notification.
+        if decision not in {"PASSENGER_INFO", "ACTIONABLE", "STATUS_ONLY"} and not notification_eligible:
+            continue
+
+        res = sim_repo.persist_passenger_notifications_idempotent(
+            passenger_sub=passenger_sub,
+            journey_id=journey_id,
+            scenario_id=scenario_id,
+            cycle_id=event_id,
+            decision=decision,
+            occurred_at=completed_at_utc,
+            affected_legs=affected_legs,
+            reason=reason,
+            message=safe_message,
+            evidence_refs=evidence_refs,
+        )
+        if res.get("persisted"):
+            persisted += 1
+        elif res.get("duplicate"):
+            duplicates += 1
+        if res.get("notification_id"):
+            notification_ids.append(str(res["notification_id"]))
+
+    return {
+        "decision": decision,
+        "matched_journeys": matched,
+        "persisted": persisted,
+        "duplicates": duplicates,
+        "suppressed": suppressed,
+        "notification_ids": notification_ids,
     }
 
 

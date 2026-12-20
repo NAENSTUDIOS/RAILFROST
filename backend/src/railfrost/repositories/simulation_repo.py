@@ -1517,6 +1517,21 @@ class SimulationRepository:
             raise PersistenceError(
                 "DYNAMODB_WRITE_FAILED", "Failed to save passenger journey selection."
             ) from exc
+        self._upsert_passenger_journey_index(
+            passenger_sub=item["passenger_sub"],
+            journey_id=item["journey_id"],
+            legs=[
+                {
+                    "leg_order": 1,
+                    "service_id": item["service_id"],
+                    "trip_instance_id": item["trip_instance_id"],
+                    "board_stop_id": item["board_stop_id"],
+                    "alight_stop_id": item["alight_stop_id"],
+                }
+            ],
+            connections=[],
+            updated_at=clean_now,
+        )
         return item
 
     def save_passenger_journey_itinerary(
@@ -1763,7 +1778,145 @@ class SimulationRepository:
                 "Could not atomically persist the passenger journey.",
             ) from exc
 
+        self._upsert_passenger_journey_index(
+            passenger_sub=clean_sub,
+            journey_id=clean_journey_id,
+            legs=normalized_legs,
+            connections=normalized_connections,
+            updated_at=clean_now,
+        )
         return self._assemble_passenger_journey(header, records)
+
+    def _upsert_passenger_journey_index(
+        self,
+        *,
+        passenger_sub: str,
+        journey_id: str,
+        legs: list[Mapping[str, Any]],
+        connections: list[Mapping[str, Any]],
+        updated_at: str,
+    ) -> None:
+        """Maintain a GetItem-readable server-side index of saved journeys (no Scan/Query)."""
+        from railfrost.repositories.dynamo_keys import passenger_journey_index_key
+
+        idx_key = passenger_journey_index_key()
+        existing_entries: dict[str, Any] = {}
+        try:
+            resp = self.client.get_item(
+                TableName=self.table_name,
+                Key=self._serialize_key(idx_key),
+                ConsistentRead=True,
+            )
+            raw = resp.get("Item")
+            if raw:
+                deser = self._deserialize_item(raw)
+                if isinstance(deser.get("entries"), dict):
+                    existing_entries = dict(deser["entries"])
+        except (ClientError, BotoCoreError):
+            existing_entries = {}
+
+        service_ids = sorted(
+            {str(leg.get("service_id") or "").strip() for leg in legs if leg.get("service_id")}
+        )
+        stop_ids = sorted(
+            {
+                str(s).strip()
+                for leg in legs
+                for s in (leg.get("board_stop_id"), leg.get("alight_stop_id"))
+                if s
+            }
+            | {
+                str(c.get("transfer_station_id") or "").strip()
+                for c in connections
+                if c.get("transfer_station_id")
+            }
+        )
+        compact_legs = [
+            {
+                "leg_order": int(leg.get("leg_order", idx + 1)),
+                "service_id": str(leg.get("service_id") or ""),
+                "trip_instance_id": str(leg.get("trip_instance_id") or ""),
+                "board_stop_id": str(leg.get("board_stop_id") or ""),
+                "alight_stop_id": str(leg.get("alight_stop_id") or ""),
+            }
+            for idx, leg in enumerate(legs)
+        ]
+        existing_entries[f"{passenger_sub}#{journey_id}"] = {
+            "passenger_sub": passenger_sub,
+            "journey_id": journey_id,
+            "service_ids": service_ids,
+            "stop_ids": stop_ids,
+            "legs": compact_legs,
+            "updated_at": updated_at,
+        }
+        index_item = {
+            **idx_key,
+            "entity_type": "PASSENGER_JOURNEY_INDEX",
+            "updated_at": updated_at,
+            "entries": existing_entries,
+        }
+        try:
+            self.client.put_item(
+                TableName=self.table_name,
+                Item=self._serialize_item(index_item),
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise PersistenceError(
+                "DYNAMODB_WRITE_FAILED",
+                "Failed to update passenger journey index.",
+            ) from exc
+
+    def list_indexed_passenger_journeys(self) -> list[dict[str, Any]]:
+        """Read the server-side saved journey index via GetItem (Worker IAM compliant)."""
+        from railfrost.repositories.dynamo_keys import passenger_journey_index_key
+
+        idx_key = passenger_journey_index_key()
+        try:
+            resp = self.client.get_item(
+                TableName=self.table_name,
+                Key=self._serialize_key(idx_key),
+                ConsistentRead=True,
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise PersistenceError(
+                "DYNAMODB_READ_FAILED",
+                "Failed to read passenger journey index.",
+            ) from exc
+        raw = resp.get("Item")
+        if not raw:
+            return []
+        deser = self._deserialize_item(raw)
+        entries = deser.get("entries")
+        if not isinstance(entries, dict):
+            return []
+        return [
+            dict(v)
+            for v in entries.values()
+            if isinstance(v, dict) and v.get("passenger_sub") and v.get("journey_id")
+        ]
+
+    def list_passenger_notifications(self, *, passenger_sub: str) -> list[dict[str, Any]]:
+        """List persisted PASSENGER_NOTIFICATION items strictly in passenger_sub partition."""
+        key = passenger_journey_key(passenger_sub, "query")
+        try:
+            response = self.client.query(
+                TableName=self.table_name,
+                KeyConditionExpression="PK = :pk",
+                ExpressionAttributeValues={":pk": {"S": key["PK"]}},
+                ScanIndexForward=False,
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise PersistenceError(
+                "DYNAMODB_QUERY_FAILED", "Failed to load passenger notifications."
+            ) from exc
+
+        items = [self._deserialize_item(raw) for raw in response.get("Items", [])]
+        return [
+            item
+            for item in items
+            if item.get("entity_type") == "PASSENGER_NOTIFICATION"
+            and item.get("passenger_sub") == passenger_sub.strip()
+        ]
 
     @staticmethod
     def _assemble_passenger_journey(
@@ -1817,6 +1970,8 @@ class SimulationRepository:
         occurred_at: str,
         affected_legs: list[dict[str, object]],
         reason: str = "",
+        message: str = "",
+        evidence_refs: list[str] | None = None,
     ) -> dict[str, object]:
         if decision == "SUPPRESS":
             return {"persisted": False, "status": "SUPPRESSED", "reason": "SUPPRESS_POLICY"}
@@ -1838,6 +1993,8 @@ class SimulationRepository:
             "cycle_id": cycle_id,
             "decision": decision,
             "reason": reason,
+            "message": message,
+            "evidence_refs": list(evidence_refs or []),
             "affected_legs": affected_legs,
             "status": "AVAILABLE_IN_PORTAL",
             "delivery_channel": "IN_APP_ONLY",
