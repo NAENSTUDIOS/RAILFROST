@@ -1805,6 +1805,58 @@ class SimulationRepository:
         result["connections"] = connections
         return result
 
+
+    def persist_passenger_notifications_idempotent(
+        self,
+        *,
+        passenger_sub: str,
+        journey_id: str,
+        scenario_id: str,
+        cycle_id: str,
+        decision: str,
+        occurred_at: str,
+        affected_legs: list[dict[str, object]],
+        reason: str = "",
+    ) -> dict[str, object]:
+        if decision == "SUPPRESS":
+            return {"persisted": False, "status": "SUPPRESSED", "reason": "SUPPRESS_POLICY"}
+        import hashlib
+        from botocore.exceptions import ClientError
+        from railfrost.repositories.dynamo_keys import passenger_notification_key
+
+        digest = hashlib.sha256(
+            f"{passenger_sub}|{journey_id}|{scenario_id}|{cycle_id}|{decision}".encode("utf-8")
+        ).hexdigest()[:32]
+        key = passenger_notification_key(passenger_sub, digest)
+        item = {
+            **key,
+            "entity_type": "PASSENGER_NOTIFICATION",
+            "notification_id": f"notif-{digest[:16]}",
+            "passenger_sub": passenger_sub,
+            "journey_id": journey_id,
+            "scenario_id": scenario_id,
+            "cycle_id": cycle_id,
+            "decision": decision,
+            "reason": reason,
+            "affected_legs": affected_legs,
+            "status": "AVAILABLE_IN_PORTAL",
+            "delivery_channel": "IN_APP_ONLY",
+            "created_at": occurred_at,
+            "updated_at": occurred_at,
+        }
+        try:
+            self.client.put_item(
+                TableName=self.table_name,
+                Item=self._serialize_item(item),
+                ConditionExpression="attribute_not_exists(PK)",
+            )
+            return {"persisted": True, "duplicate": False, "notification_id": item["notification_id"], "status": "AVAILABLE_IN_PORTAL"}
+        except ClientError as exc:
+            code = (exc.response or {}).get("Error", {}).get("Code", "")
+            if code == "ConditionalCheckFailedException":
+                return {"persisted": False, "duplicate": True, "notification_id": item["notification_id"], "status": "AVAILABLE_IN_PORTAL"}
+            raise
+
     def list_passenger_journeys(self, *, passenger_sub: str) -> list[dict[str, Any]]:
         """List and reconstruct journeys in only the authenticated passenger partition."""
         key = passenger_journey_key(passenger_sub, "query")

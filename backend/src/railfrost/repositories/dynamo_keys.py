@@ -197,3 +197,10 @@ def monthly_quota_key(utc_month: str) -> dict[str, str]:
     if len(clean_month) != 7 or clean_month[4] != "-":
         raise ContractValidationError("INVALID_QUOTA_MONTH", "utc_month must be YYYY-MM.")
     return {"PK": f"QUOTA#MONTHLY#{clean_month}", "SK": "LIMITS"}
+
+
+def passenger_notification_key(passenger_sub: str, dedupe_digest: str) -> dict[str, str]:
+    base = passenger_journey_key(passenger_sub, "query")
+    clean_digest = validate_opaque_id(dedupe_digest, "dedupe_digest")
+    return {"PK": base["PK"], "SK": f"NOTIFICATION#{clean_digest}"}
+
