@@ -132,7 +132,7 @@ export function PassengerAuthCard({
       <div className="rf-row" style={{ justifyContent: "space-between", marginBlockEnd: "0.55rem" }}>
         <div>
           <h3 className="rf-card-subtitle" style={{ margin: 0 }}>
-            Passenger Account ({summary.region})
+            Passenger Account
           </h3>
           <p className="rf-muted" style={{ margin: "0.15rem 0 0", fontSize: "0.8rem" }}>
             Self-registration automatically isolates your saved journeys under the{" "}

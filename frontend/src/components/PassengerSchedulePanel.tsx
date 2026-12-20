@@ -301,7 +301,7 @@ export function PassengerSchedulePanel({
         <div>
           <h3 className="rf-card-title" style={{ margin: 0 }}>Intercity Service Search</h3>
           <p className="rf-muted" style={{ margin: "0.3rem 0 0", fontSize: "0.86rem" }}>
-            Search and save a journey only when an authorised intercity timetable is connected.
+            Using synthetic corridor timetable (demo-corridor-v1) for simulation only.
             Real-time train positions and delay feeds are not currently available.
           </p>
         </div>
@@ -309,8 +309,7 @@ export function PassengerSchedulePanel({
         <div className="rf-card rf-card--compact">
           <strong>Timetable publication status: source authorisation required</strong>
           <p className="rf-muted" style={{ margin: "0.25rem 0 0", fontSize: "0.82rem" }}>
-            The Hyderabad Metro static reference dataset is reserved for technical validation.
-            It is not presented as an intercity railway timetable.
+            Synthetic demonstration data only; no live railway timetable or operator feed is connected.
           </p>
         </div>
 
