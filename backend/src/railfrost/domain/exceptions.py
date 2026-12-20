@@ -43,7 +43,7 @@ class UnauthorizedError(RailfrostError):
 
 
 class ForbiddenError(RailfrostError):
-    """Raised when authenticated claims lack required operator role/group membership."""
+    """Raised when authenticated claims lack required role/group membership."""
 
 
 class ResourceNotFoundError(RailfrostError):
@@ -55,7 +55,7 @@ class IdempotencyConflictError(RailfrostError):
 
 
 class QuotaExceededError(RailfrostError):
-    """Raised when configured daily or monthly simulation/AI cumulative limits are reached."""
+    """Raised when configured daily or monthly execution limits are reached."""
 
 
 class DatasetLoadError(RailfrostError):

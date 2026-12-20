@@ -340,6 +340,105 @@ Resources:
         - ALLOW_USER_SRP_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
 
+  JudgePostConfirmationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub railfrost-${EnvironmentName}-judge-postconf-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RailfrostJudgePostConfirmationLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: PostConfCloudWatchLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/railfrost-${EnvironmentName}-judge-postconf:*
+
+  JudgePostConfirmationLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/railfrost-${EnvironmentName}-judge-postconf
+      RetentionInDays: !Ref LogRetentionDays
+
+  JudgePostConfirmationFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: JudgePostConfirmationLogGroup
+    Properties:
+      FunctionName: !Sub railfrost-${EnvironmentName}-judge-postconf
+      CodeUri: ../backend/src
+      Handler: railfrost.auth.cognito_triggers.judge_post_confirmation_handler
+      Role: !GetAtt JudgePostConfirmationRole.Arn
+
+  JudgeUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub railfrost-${EnvironmentName}-judges
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+      LambdaConfig:
+        PostConfirmation: !GetAtt JudgePostConfirmationFunction.Arn
+
+  JudgePostConfirmationGroupPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: RailfrostJudgePostConfirmationGroupScope
+      Roles:
+        - !Ref JudgePostConfirmationRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AssignJudgeGroupOnly
+            Effect: Allow
+            Action:
+              - cognito-idp:AdminAddUserToGroup
+            Resource: !GetAtt JudgeUserPool.Arn
+
+  JudgePostConfirmationPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt JudgePostConfirmationFunction.Arn
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt JudgeUserPool.Arn
+
+  JudgeUserPoolGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: judge
+      UserPoolId: !Ref JudgeUserPool
+      Description: Self-registered accounts restricted to owner-scoped synthetic judge scenarios.
+
+  JudgeUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub railfrost-${EnvironmentName}-judge-workspace-client
+      UserPoolId: !Ref JudgeUserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
   OperatorAuthBasicRole:
     Type: AWS::IAM::Role
     Properties:
@@ -557,6 +656,12 @@ Resources:
               issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${PassengerUserPool}
               audience:
                 - !Ref PassengerUserPoolClient
+          JudgeJwtAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${JudgeUserPool}
+              audience:
+                - !Ref JudgeUserPoolClient
 
   CommandExecutionRole:
     Type: AWS::IAM::Role
@@ -651,6 +756,7 @@ Resources:
                   - dynamodb:PutItem
                   - dynamodb:UpdateItem
                   - dynamodb:DeleteItem
+                  - dynamodb:TransactWriteItems
                 Resource: !GetAtt RailfrostTable.Arn
               - Sid: S3VersionedFixtureRead
                 Effect: Allow
@@ -702,6 +808,10 @@ Resources:
           RAILFROST_OPERATOR_USERNAME: !Ref DesignatedOperatorUsername
           RAILFROST_OPERATOR_COMMAND_CLIENT_ID: !Ref OperatorCommandClient
           RAILFROST_PASSENGER_CLIENT_ID: !Ref PassengerUserPoolClient
+          RAILFROST_JUDGE_CLIENT_ID: !Ref JudgeUserPoolClient
+          RAILFROST_MAX_JUDGE_SCENARIOS_PER_DAY: '5'
+          RAILFROST_MAX_GLOBAL_JUDGE_SCENARIOS_PER_DAY: '50'
+          RAILFROST_MAX_JUDGE_CONCURRENT_EXECUTIONS: '2'
           RAILFROST_MAX_DAILY_SIM_RUNS: '10'
           RAILFROST_MAX_DAILY_SIM_CYCLES: '60'
           RAILFROST_MAX_DAILY_AI_CALLS: '60'
@@ -722,6 +832,38 @@ Resources:
             ApiId: !Ref RailfrostHttpApi
             Path: /v1/scenarios/{scenarioId}
             Method: GET
+        CreateJudgeScenario:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/judge/scenarios
+            Method: POST
+            Auth:
+              Authorizer: JudgeJwtAuthorizer
+        ListJudgeScenarios:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/judge/scenarios
+            Method: GET
+            Auth:
+              Authorizer: JudgeJwtAuthorizer
+        GetJudgeScenario:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/judge/scenarios/{scenarioId}
+            Method: GET
+            Auth:
+              Authorizer: JudgeJwtAuthorizer
+        GetJudgeScenarioResults:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RailfrostHttpApi
+            Path: /v1/judge/scenarios/{scenarioId}/results
+            Method: GET
+            Auth:
+              Authorizer: JudgeJwtAuthorizer
         GetCorridor:
           Type: HttpApi
           Properties:
@@ -1379,6 +1521,12 @@ Outputs:
   PlannedPassengerUserPoolClientId:
     Description: Cognito Passenger App Client ID (SRP + refresh only, no secret).
     Value: !Ref PassengerUserPoolClient
+  PlannedJudgeUserPoolId:
+    Description: Dedicated Cognito User Pool ID for self-service judge registration.
+    Value: !Ref JudgeUserPool
+  PlannedJudgeUserPoolClientId:
+    Description: Judge App Client ID (SRP + refresh only, no secret).
+    Value: !Ref JudgeUserPoolClient
   PlannedSageMakerEndpointName:
     Description: SageMaker Serverless Inference Endpoint name (enabled after uploading model tarball).
     Value: !If

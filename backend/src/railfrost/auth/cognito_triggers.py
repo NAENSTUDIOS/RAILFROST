@@ -25,6 +25,7 @@ from railfrost.repositories.simulation_repo import SimulationRepository
 logger = Logger(service="railfrost-cognito-triggers", utc=True)
 
 PASSENGER_GROUP_NAME = "passenger"
+JUDGE_GROUP_NAME = "judge"
 
 
 def _utc_now_iso() -> str:
@@ -42,7 +43,6 @@ def post_confirmation_handler(
     trigger = str(event.get("triggerSource", ""))
     if trigger != "PostConfirmation_ConfirmSignUp":
         return event
-
     user_pool_id = str(event.get("userPoolId", "")).strip()
     username = str(event.get("userName", "")).strip()
     if not user_pool_id or not username:
@@ -60,6 +60,45 @@ def post_confirmation_handler(
     logger.info(
         "Assigned confirmed user to passenger group",
         extra={"trigger_source": trigger, "assigned_group": PASSENGER_GROUP_NAME},
+    )
+    return event
+
+
+def judge_post_confirmation_handler(
+    event: dict[str, Any],
+    context: LambdaContext | None = None,
+    *,
+    cognito_client: Any | None = None,
+) -> dict[str, Any]:
+    """Assign confirmed self-registered accounts only to the isolated 'judge' group."""
+    _ = context
+    trigger = str(event.get("triggerSource", ""))
+    if trigger != "PostConfirmation_ConfirmSignUp":
+        return event
+    request = event.get("request")
+    attributes = request.get("userAttributes") if isinstance(request, dict) else None
+    if (
+        not isinstance(attributes, dict)
+        or str(attributes.get("email_verified", "")).lower() != "true"
+    ):
+        raise ValueError("Judge email must be verified before group assignment.")
+
+    user_pool_id = str(event.get("userPoolId", "")).strip()
+    username = str(event.get("userName", "")).strip()
+    if not user_pool_id or not username:
+        raise ValueError("Missing userPoolId or userName in Judge PostConfirmation trigger.")
+
+    client = cognito_client or boto3.client(
+        "cognito-idp", region_name=os.environ.get("AWS_REGION", "ap-south-1")
+    )
+    client.admin_add_user_to_group(
+        UserPoolId=user_pool_id,
+        Username=username,
+        GroupName=JUDGE_GROUP_NAME,
+    )
+    logger.info(
+        "Assigned confirmed user to judge group",
+        extra={"trigger_source": trigger, "assigned_group": JUDGE_GROUP_NAME},
     )
     return event
 

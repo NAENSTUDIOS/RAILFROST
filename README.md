@@ -2,9 +2,39 @@
 
 **One winter fog disruption. Five deterministic pure-Python decision-support modules. One freshness-aware AWS serverless pipeline.**
 
+## Demo Video
+
+Watch the complete 3-minute RAILFROST project walkthrough:
+
+[![RAILFROST — AWS Project Demonstration](https://img.youtube.com/vi/ImGTCiWC6z8/maxresdefault.jpg)](https://youtu.be/ImGTCiWC6z8)
+
+▶ **[Watch RAILFROST on YouTube](https://youtu.be/ImGTCiWC6z8)**
+
+**Live Demo:** https://production.d30gviqwdgrf16.amplifyapp.com/
+
+## Judge Quick Start
+
+- **Production Demo:** https://production.d30gviqwdgrf16.amplifyapp.com/
+- **Public Read-Only Preview:** https://production.d30gviqwdgrf16.amplifyapp.com/judge
+- **Judge Workspace:** https://production.d30gviqwdgrf16.amplifyapp.com/judge/workspace
+- **Repository:** https://github.com/NAENSTUDIOS/RAILFROST
+- **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Demo Guide:** [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md)
+
+Start at `/judge` for a public, read-only synthetic preview. To open the Judge Workspace from a checkout:
+
+```powershell
+git clone https://github.com/NAENSTUDIOS/RAILFROST.git
+cd RAILFROST
+.\.venv\Scripts\python.exe scripts\request_judge_access.py
+```
+
+The CLI opens `/judge/workspace` in your browser. Register with an email address, verify it, and sign in there; the browser handles Judge authentication and the Judge API session. Scenarios and history are private to that judge identity and use bounded deterministic processing. The Judge Workspace does not grant operator permissions and the CLI does not issue Command Center access codes. The production routes require a separately approved deployment and have not been live-verified in this repository state.
+
+The separate maintainer-only Command Center still requires a valid, temporary one-time access code. Judges may request one privately from the project maintainer when needed, but must **not** run AWS access-code issuance commands or attempt to generate a code themselves.
+
 > [!IMPORTANT]
-> **Current Project Status: V2 Live on `railfrost-demo` (`ap-south-1`) | V3 Upgrade Locally Built & Verified (Pending Founder Approval).**
-> All **RAILFROST 3.0** upgrades (Dual Cognito auth pools, 4 frontend workspaces, bounded autonomous simulation loop with Start/Pause/Resume/Stop + atomic cumulative daily/monthly AI caps, open-ended Bedrock Nova Lite `DYNAMIC_COMPOSED` Scenario Director, SageMaker Serverless model artifact, and tightened SAM IAM/SQS definitions) are implemented and verified locally (`112` Python tests, `21` Vitest tests, TypeScript checks, Vite build, `sam validate --lint`, `sam build`). **Existing live v2 stack `railfrost-demo` (`scn_432dc7cd7c664b26` verified) remains preserved untouched until Founder deployment approval.**
+> **Deployment status:** The production demo link above is the existing entry point. The public Judge Preview and self-service Judge Workspace in this change are local source/template additions only; they have not been deployed or live-verified. Any Cognito, API Gateway, IAM, DynamoDB, or hosting changes require separate Founder approval.
 > **Synthetic Data & Non-Railway Notice:** Corridor stations (`DEMO-STN-01`–`06`), train services (`DEMO-SVC-101`, `201`, `901`), capacities, and occupancy baselines in [`datasets/demo-corridor-v1/`](datasets/demo-corridor-v1/README.md) are **strictly synthetic (`DEMO_DATA` / `SIMULATED`)**. RAILFROST is **not** affiliated with Indian Railways, NTES, or CRIS, and never emits signalling, dispatch, speed, or platform-allocation commands.
 
 ---
@@ -14,7 +44,8 @@
 ```mermaid
 flowchart TD
     UI["React 18 + TypeScript SPA (Amplify Hosting target)"]
-    COG["Amazon Cognito User Pool (operator group, SRP auth)"]
+    COG["Operator Cognito (CUSTOM_AUTH one-time code)"]
+    JUDGE["Dedicated Judge Cognito (verified email, SRP, judge-only group)"]
     APIGW["API Gateway HTTP API ($default, throttled, IP-free logs)"]
     CMD["Command Lambda (Python 3.12 / arm64)"]
     EB["EventBridge Custom Bus + ScenarioRequestedRule"]
@@ -26,9 +57,11 @@ flowchart TD
     S3["Private S3 Fixtures Bucket (TLS-only, AES256, Versioned)"]
     CW["CloudWatch (3 LogGroups 7d, 4 Alarms, RAILFROST-Operations-Dashboard)"]
 
-    UI -->|"Public GET reads & Cognito JWT POST /v1/scenarios, /v1/operator/*"| APIGW
-    UI -->|"Provisioned Cognito SRP sign-in"| COG
+    UI -->|"Operator JWT: /v1/scenarios, /v1/operator/*"| APIGW
+    UI -->|"Private access-code redemption via CUSTOM_AUTH"| COG
+    UI -->|"Judge JWT: owner-scoped /v1/judge/*"| JUDGE
     COG -.->|"JWT authorizer validation"| APIGW
+    JUDGE -.->|"Separate Judge JWT authorizer"| APIGW
     APIGW --> CMD
     CMD -->|"META + INDEX#SCENARIOS + API Idempotency"| DDB
     CMD -->|"Prefix GetObject (demo-corridor-v1/*)"| S3
@@ -70,7 +103,7 @@ Statuses follow strict truthfulness classification across [`MASTER_PROGRESS.md`]
 | Five Pure-Python Engines + Orchestrator | Yes | Yes | Yes | No | No | [`docs/ENGINE_DESIGN.md`](docs/ENGINE_DESIGN.md) |
 | Command & Worker Lambdas + Powertools Idempotency | Yes | Yes | Yes *(mocks & Stubber)* | No | No | [`docs/RELIABILITY.md`](docs/RELIABILITY.md) |
 | SAM Infrastructure (`template.yaml`, `ap-south-1`) | Yes | Yes | Yes *(`sam validate --lint`, `sam build`)* | No | No | [`docs/AWS_SERVICES.md`](docs/AWS_SERVICES.md) |
-| 3-Mode React 18 TypeScript SPA + Cognito SRP Client | Yes | Yes | Yes *(`tsc`, `vitest`, `vite build`)* | No | No | [`docs/TESTING.md`](docs/TESTING.md) |
+| React 18 TypeScript SPA: public preview, restricted Judge Workspace, operator & passenger clients | Yes | Yes | Yes *(35 Vitest, typecheck, Vite build)* | No | No | [`docs/TESTING.md`](docs/TESTING.md) |
 
 ---
 
@@ -145,7 +178,7 @@ Licensed under the [MIT License](LICENSE) (`NAENSTUDIOS`).
 * **Live Production App:** `https://production.d30gviqwdgrf16.amplifyapp.com` (AWS Amplify, `ap-south-1`)
 * **Live API Endpoint:** `https://zz4srbb37j.execute-api.ap-south-1.amazonaws.com` (CloudFormation stack `railfrost-demo`)
 * **Two-Experience Architecture:** Enterprise Deep-Navy **Railway Team Command Center** (8 independent sections) + mobile-first **Passenger Portal** (5-tab bottom navigation, zero operator/AWS trace leakage).
-* **Verified Correctness & Security:** `209/209` backend tests and `32/32` frontend tests passing; semantically verified station accessibility (`step_free: false` on stairs and `UNKNOWN` lifts, real `EDGE-*` IDs); live Cognito `CUSTOM_AUTH` / `SRP` isolation and DynamoDB idempotency verified in `ap-south-1`.
+* **Verified Correctness & Security:** `209/209` backend tests and `32/32` frontend tests passing; semantically verified station accessibility (`step_free: false` on stairs and `UNKNOWN` lifts, real `EDGE-*` IDs); live operator Cognito `CUSTOM_AUTH` isolation and passenger `SRP` isolation, plus DynamoDB idempotency, verified in `ap-south-1`.
 * **Handover Docs:** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md), and [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
 
 ### v3.2 Final Release Blocker Closure (Worker Notifications, Idempotency & Security)

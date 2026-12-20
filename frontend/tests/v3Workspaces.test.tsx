@@ -711,7 +711,7 @@ describe("RAILFROST 3.0 Dual Auth, 4 Workspaces & Passenger Isolation", () => {
   }, 10000);
 
   it("keeps Public Split Demo sanitized without operator credentials/controls and toggles light/dark theme", async () => {
-    window.localStorage.removeItem("railfrost-theme");
+    window.localStorage?.removeItem("railfrost-theme");
     render(<App />);
 
     // Default theme is light

@@ -11,6 +11,8 @@ This ledger tracks every subsystem using strictly defined engineering status sta
 > [!IMPORTANT]
 > **Live Baseline vs. v3.1 Release Candidate Boundary:** Stage 1 (`railfrost-demo` V3 core stack) and Stage 2 (`railfrost-demo-delay-forecast` SageMaker `rf-delay-gbdt-v3.0.1` `InService`) are deployed in `ap-south-1` (`UPDATE_COMPLETE`, `75` resources), with live Cycle 1 smoke run `sim_5e17873ce6f140d9` (`COMPLETED`). **RAILFROST 3.1** upgrades (atomic `state_version` lifecycle/outbox, durable resume, `SIMULATION_CYCLE_DLQ` classification & recovery, `demo-corridor-v2` 5-engine provenance fix, light-first 5-workspace UI, and redacted `journey_access_code`) are **`IMPLEMENTED` & `LOCALLY TESTED` ONLY — NOT YET `DEPLOYED TO AWS`** pending separate deployment approval.
 
+> **Judge Workspace status (2026-12-20):** Public `/judge` preview and authenticated `/judge/workspace` source are implemented and locally tested. Backend suite: 226 passed; frontend suite: 35 passed; frontend typecheck and Vite production build passed. They are **NOT DEPLOYED** and **NOT AWS-VERIFIED**. Current template routes Judge requests through the shared Command Lambda/role and shared state table, so it does not yet satisfy the requested isolated Judge IAM/data boundary. Deployment is blocked pending a separate Judge API/data/worker stack and authorized AWS/SAM tooling/profile in the deployment session.
+
 ---
 
 ## Subsystem Readiness Matrix
@@ -27,6 +29,7 @@ This ledger tracks every subsystem using strictly defined engineering status sta
 | **Autonomous Simulation Controller, Outbox Dispatch & Durable Resume** | `events/simulation_controller.py`, `repositories/simulation_repo.py` | Yes | Yes | Yes *(7-class fault-injection + ordering)* | Partial *(3.1 outbox local)* | Partial *(Stage 2 live)* |
 | **SAM IaC (`ap-south-1`, `6×` SQS visibility, exact IAM/Bedrock ARNs)** | `infrastructure/template.yaml`, `infrastructure/parameters/` | Yes | Yes | Yes *(`sam validate --lint`, `sam build`)* | Yes *(`75` resources)* | Yes *(Stage 2 `UPDATE_COMPLETE`)* |
 | **5-Workspace Light-First React 18 SPA + Public Split Demo + DLQ Recovery** | `frontend/src/pages/`, `frontend/src/app/App.tsx`, `frontend/src/components/` | Yes | Yes | Yes *(`tsc --noEmit`, 26 Vitest, `vite build`)* | Partial *(v2 SPA on Amplify)* | No *(3.1 UI cutover pending)* |
+| **Judge Preview + Self-Service Judge Workspace** | `frontend/src/pages/JudgePreviewPage.tsx`, `JudgeWorkspacePage.tsx`, `backend/src/railfrost/api/lambda_handler.py`, `infrastructure/template.yaml` | Yes | Yes | Yes *(226 backend tests, 35 frontend tests, typecheck, Vite build)* | No | No |
 | **Live End-to-End v3 Evidence & Redaction** | `docs/evidence/README.md`, `aws-baseline/` | Yes | Yes *(v2 baseline saved)* | No *(v3 requires live update)* | N/A | Partial *(v2 `scn_432dc7cd7c664b26` reconciled)* |
 
 ---

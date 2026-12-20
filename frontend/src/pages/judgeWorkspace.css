@@ -1,0 +1,98 @@
+.rf-judge-workspace {
+  max-inline-size: 1440px;
+  margin-inline: auto;
+  padding: clamp(1rem, 3vw, 2rem);
+  display: grid;
+  gap: 1.25rem;
+}
+
+.rf-judge-workspace-banner {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 20;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--rf-accent-frost);
+  border-radius: var(--rf-radius-sm);
+  background: var(--rf-accent-bg);
+  color: var(--rf-text-primary);
+  font-weight: 800;
+  text-align: center;
+  letter-spacing: 0.035em;
+}
+
+.rf-judge-workspace-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.rf-judge-quota {
+  display: grid;
+  justify-items: center;
+  gap: 0.2rem;
+  color: var(--rf-text-muted);
+  font-size: 0.84rem;
+}
+
+.rf-judge-quota strong {
+  color: var(--rf-text-primary);
+  font-size: 1.5rem;
+}
+
+.rf-judge-workspace-grid,
+.rf-judge-engine-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+
+.rf-judge-history {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rf-judge-history-item {
+  inline-size: 100%;
+  min-block-size: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--rf-border-subtle);
+  border-radius: var(--rf-radius-sm);
+  background: var(--rf-bg-elevated);
+  color: var(--rf-text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.rf-judge-history-item:hover {
+  border-color: var(--rf-accent-frost);
+}
+
+.rf-judge-engine-grid {
+  margin-block-start: 1rem;
+}
+
+.rf-judge-engine-grid h3 {
+  margin-block-start: 0;
+}
+
+@media (max-width: 640px) {
+  .rf-judge-workspace-summary {
+    align-items: stretch;
+  }
+
+  .rf-judge-workspace-summary > button {
+    inline-size: 100%;
+  }
+}

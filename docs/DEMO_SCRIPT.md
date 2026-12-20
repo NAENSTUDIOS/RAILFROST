@@ -1,11 +1,17 @@
-# RAILFROST - Three-Minute Hackathon Demo Script (v3.2 Verified Flow)
+# RAILFROST - Three-Minute Hackathon Demo Script
+
+## Judge Entry Experiences
+
+- **Public Preview:** Open `/judge` directly for a no-login, read-only `PRECOMPUTED DEMO SNAPSHOT`. It does not call AWS; do not describe the snapshot as a live execution.
+- **Self-Service Workspace:** `/judge/workspace` uses a separate Judge identity with verified email and bounded synthetic scenarios. The local implementation is not production-verified until separately approved deployment.
+- **Maintainer-Only Command Center:** Operator access still requires a valid temporary one-time code privately issued by the maintainer. Judges must not run the issuance command.
 
 All synthetic data disclosures (SYNTHETIC / IN_APP_ONLY) remain visible throughout.
 
 ## Verified 3-Minute Sequence
 1. **Synthetic Passenger Service (~15s):** Open Passenger Portal (https://production.d30gviqwdgrf16.amplifyapp.com/), sign in as the synthetic passenger, and view corridor services (DEMO-SVC-101, DEMO-STN-01 -> DEMO-STN-02).
 2. **Saved Passenger Journey (~15s):** Save the synthetic journey; note server-side JWT sub ownership (PASSENGER#<sub>) and index registration.
-3. **Operator Sign-In (~15s):** Sign out and sign in as the authorised operator.
+3. **Operator Command Center Access (~15s):** Use the temporary, single-use access code privately issued by the project maintainer. Redeem it through the Command Center `CUSTOM_AUTH` flow; judges must not run AWS issuance commands or access the Command Center without a valid code.
 4. **Create Synthetic Disruption (~15s):** Submit a winter-fog disruption targeting DEMO-SVC-101 / DEMO-STN-01 via POST /v1/scenarios (HTTP 202).
 5. **AWS Event Lifecycle (~20s):** Show API Gateway -> Command Lambda -> EventBridge -> SQS -> Worker Lambda -> DynamoDB.
 6. **Five-Engine Results (~25s):** Inspect FOGCAST, FOGBRIDGE, PLATFORMFLOW, JOURNEYGUARD, and ALERT_GATE outputs (including freshness/limitations or NOT_APPLICABLE).

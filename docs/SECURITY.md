@@ -9,15 +9,30 @@ This document consolidates the security design verified locally across [`infrast
 - **Cognito User Pool (`OperatorUserPool`):**
   - `AllowAdminCreateUserOnly: true` blocks arbitrary public self-registration.
   - `OperatorUserPoolGroup` defines the privileged `operator` role group.
-  - `OperatorUserPoolClient` sets `GenerateSecret: false` (no secret in public browser JS), `PreventUserExistenceErrors: ENABLED`, and `ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]`.
+  - The Command Center uses its dedicated `OperatorCommandClient` with `ALLOW_CUSTOM_AUTH`; one-time access-code redemption is required. Password-based SRP is not the Command Center login flow.
+- **Dedicated Judge User Pool (`JudgeUserPool`):**
+  - Allows self-registration with verified email, a separate app client, and `ALLOW_USER_SRP_AUTH`.
+  - Its own PostConfirmation trigger assigns only the `judge` group, using an IAM permission scoped to that Judge pool. It does not share the operator or passenger pool/session.
+  - Judge tokens use `JudgeJwtAuthorizer`; backend handlers independently require the `judge` group, configured Judge client audience, and JWT `sub`.
 - **Fail-Closed Browser Auth ([`cognitoAuth.ts`](../frontend/src/api/cognitoAuth.ts)):**
   - Uses `amazon-cognito-identity-js@10.0.3` with `inMemoryStorageAdapter` (`0` tokens written to `localStorage` or `sessionStorage`).
   - Parses Cognito `cognito:groups` strictly client-side only for UI gating, failing closed cleanly (`403` / guest lock) when `operator` group membership is absent or env IDs are empty.
 - **API Gateway + Backend Dual Verification:**
-  - Single Cognito User Pool (`OperatorUserPool`, `AllowAdminCreateUserOnly: true`) and single HTTP API `OperatorJwtAuthorizer` (`issuer` matching `https://cognito-idp.${AWS::Region}.amazonaws.com/${OperatorUserPool}`, `audience` matching `OperatorUserPoolClient`).
-  - `POST /v1/scenarios` attaches `OperatorJwtAuthorizer` at API Gateway and verifies JWT `sub` presence in `_require_authenticated_jwt` (`401` on anonymous/missing JWT). Any admin-provisioned Cognito user can submit scenarios; public self-signup remains disabled.
-  - `GET /v1/operator/overview` and `POST /v1/operator/scenarios/{id}/acknowledge` attach `OperatorJwtAuthorizer` at API Gateway and enforce `"operator" in cognito:groups` in Python `_require_operator_jwt` (`401`/`403` fail-closed).
+  - `POST /v1/scenarios` and `/v1/operator/*` retain the operator `CUSTOM_AUTH`/`operator` group boundary; no Judge identity can use those routes.
+  - `/v1/judge/*` attaches `JudgeJwtAuthorizer` and checks judge group, client ID/audience, and subject in the shared Command Lambda. This check is defense in depth after API Gateway validation; it does not provide IAM execution-role isolation.
+  - Judge routes are limited to `POST /v1/judge/scenarios`, owner-scoped list/detail/results reads, and quota display. They do not expose operator, simulation, DLQ, administrative, Bedrock, or SageMaker actions.
+  - Judge inputs are allowlisted to the configured synthetic fixture and deterministic engine version. Idempotency and per-judge daily (default 5), per-judge concurrency (default 2), and global daily (default 50) quotas are enforced atomically in DynamoDB. HTTP API throttling is 10 requests/second with a burst of 20.
   - Read-only `GET /v1/scenarios/{scenarioId}`, `GET /v1/corridors/{corridorId}`, and `GET /v1/stations/{stationId}/zones` remain public.
+
+## Judge Data Isolation
+
+- Judge scenario metadata carries server-assigned `owner_role="JUDGE"` and `owner_sub` derived from the authenticated JWT. History has a `JUDGE#<sub>` index partition and uses Query, never Scan; scenario metadata and engine results themselves currently use `SCENARIO#<id>` keys in the shared table.
+- Every Judge detail/result request checks ownership. Another judge's records and Judge-owned records on the public legacy scenario GET route return not-found.
+- Judge execution reuses the established EventBridge → SQS → Worker → deterministic-engine path. The Worker skips passenger notification persistence for Judge-owned scenarios and releases the active quota slot after success or terminal failure.
+- Judge records, results, history, and quota/idempotency state use seven-day DynamoDB TTL. Existing operator CUSTOM_AUTH, passenger SRP, and passenger-owned records remain separate.
+- `/judge` is a static precomputed synthetic preview; it makes no API/AWS calls and never creates an operator session. `/judge/workspace` uses only the separate Judge identity. The Judge additions are locally implemented and are not live-verified or deployed without Founder approval.
+
+> **Deployment blocker:** The current SAM template wires Judge routes to `CommandFunction`/`CommandExecutionRole` and places Judge records in the shared application table. This does not satisfy the required dedicated Judge IAM role and isolated storage boundary. Do not deploy the current integrated template for Judge access; complete and review an isolated Judge API/data/worker stack first.
 
 ## 2. API Edge, CORS & Log Privacy Controls
 

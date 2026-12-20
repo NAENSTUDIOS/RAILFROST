@@ -349,6 +349,186 @@ class TestCommandApiLambda(unittest.TestCase):
             ],
         )
 
+    def test_judge_scenarios_are_authenticated_owner_scoped_and_quota_limited(self) -> None:
+        body = _valid_post_body()
+        headers = {"Content-Type": "application/json", "Idempotency-Key": "judge-idem-001"}
+        anonymous = lambda_handler(
+            _http_event("POST", "/v1/judge/scenarios", body=body, headers=headers),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(anonymous["statusCode"], 401)
+        self.assertEqual(self.ddb.items, {})
+        self.assertEqual(self.eb.published_entries, [])
+
+        wrong_client = lambda_handler(
+            _http_event(
+                "POST",
+                "/v1/judge/scenarios",
+                body=body,
+                headers=headers,
+                jwt_claims={
+                    "sub": "judge-sub-a",
+                    "aud": "operator-command-client",
+                    "token_use": "id",
+                    "cognito:groups": ["judge"],
+                },
+            ),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(wrong_client["statusCode"], 403)
+
+        claims_a = {
+            "sub": "judge-sub-a",
+            "aud": "judge-workspace-client",
+            "token_use": "id",
+            "cognito:groups": ["judge"],
+        }
+        created = lambda_handler(
+            _http_event(
+                "POST",
+                "/v1/judge/scenarios",
+                body=body,
+                headers=headers,
+                jwt_claims=claims_a,
+            ),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(created["statusCode"], 202)
+        scenario_id = json.loads(created["body"])["scenario_id"]
+        meta = self.runtime.repo.get_scenario_record(scenario_id)
+        self.assertEqual(meta["owner_role"], "JUDGE")
+        self.assertEqual(meta["owner_sub"], "judge-sub-a")
+        self.assertEqual(meta["data_mode"], "SIMULATED")
+        self.assertTrue(meta["judge_active"])
+
+        private_list = lambda_handler(
+            _http_event("GET", "/v1/judge/scenarios", jwt_claims=claims_a),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(private_list["statusCode"], 200)
+        self.assertEqual(
+            json.loads(private_list["body"])["scenarios"][0]["scenario_id"],
+            scenario_id,
+        )
+        claims_b = {**claims_a, "sub": "judge-sub-b"}
+        stolen = lambda_handler(
+            _http_event(
+                "GET",
+                f"/v1/judge/scenarios/{scenario_id}/results",
+                jwt_claims=claims_b,
+            ),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(stolen["statusCode"], 404)
+
+        public_route = lambda_handler(
+            _http_event("GET", f"/v1/scenarios/{scenario_id}"),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(public_route["statusCode"], 404)
+        operator_cross_role = lambda_handler(
+            _http_event(
+                "POST",
+                f"/v1/operator/scenarios/{scenario_id}/acknowledge",
+                body={"action": "ACKNOWLEDGE", "note": "Cross-role check"},
+                jwt_claims=_default_user_claims(),
+            ),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(operator_cross_role["statusCode"], 404)
+
+        self.runtime.max_judge_scenarios_per_day = 1
+        quota_blocked = lambda_handler(
+            _http_event(
+                "POST",
+                "/v1/judge/scenarios",
+                body=body,
+                headers={"Content-Type": "application/json", "Idempotency-Key": "judge-idem-002"},
+                jwt_claims=claims_a,
+            ),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(quota_blocked["statusCode"], 429)
+
+    def test_judge_rejects_live_data_overrides_and_uses_idempotency(self) -> None:
+        claims = {
+            "sub": "judge-sub-c",
+            "aud": "judge-workspace-client",
+            "token_use": "id",
+            "cognito:groups": ["judge"],
+        }
+        invalid = lambda_handler(
+            _http_event(
+                "POST",
+                "/v1/judge/scenarios",
+                body=_valid_post_body(data_mode="DEMO_DATA"),
+                headers={"Content-Type": "application/json", "Idempotency-Key": "judge-invalid-1"},
+                jwt_claims=claims,
+            ),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(invalid["statusCode"], 400)
+        self.assertEqual(self.ddb.items, {})
+
+        body = _valid_post_body()
+        headers = {"Content-Type": "application/json", "Idempotency-Key": "judge-replay-1"}
+        first = lambda_handler(
+            _http_event("POST", "/v1/judge/scenarios", body=body, headers=headers, jwt_claims=claims),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        replay = lambda_handler(
+            _http_event("POST", "/v1/judge/scenarios", body=body, headers=headers, jwt_claims=claims),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(first["statusCode"], 202)
+        self.assertEqual(replay["statusCode"], 202)
+        self.assertTrue(json.loads(replay["body"])["idempotent_replay"])
+        self.assertEqual(len(self.eb.published_entries), 1)
+
+    def test_judge_identity_cannot_use_operator_or_passenger_routes(self) -> None:
+        judge_claims = {
+            "sub": "judge-cross-role-sub",
+            "aud": "judge-workspace-client",
+            "token_use": "id",
+            "cognito:groups": ["judge"],
+        }
+        operator_submit = lambda_handler(
+            _http_event(
+                "POST",
+                "/v1/scenarios",
+                body=_valid_post_body(),
+                jwt_claims=judge_claims,
+            ),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(operator_submit["statusCode"], 403)
+        operator_overview = lambda_handler(
+            _http_event("GET", "/v1/operator/overview", jwt_claims=judge_claims),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(operator_overview["statusCode"], 403)
+        passenger_data = lambda_handler(
+            _http_event("GET", "/v1/passenger/notifications", jwt_claims=judge_claims),
+            FakeLambdaContext(),
+            runtime=self.runtime,
+        )
+        self.assertEqual(passenger_data["statusCode"], 403)
+        self.assertEqual(self.eb.published_entries, [])
+        self.assertEqual(self.ddb.items, {})
+
     def test_invalid_json_media_type_and_payload_bounds(self) -> None:
         bad_json = lambda_handler(
             _http_event(
