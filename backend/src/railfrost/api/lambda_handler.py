@@ -3178,24 +3178,52 @@ def _handle_get_station_facilities(
     nodes = list(graph.get("nodes") or [])
     edges = list(graph.get("edges") or [])
 
-    facilities = [
-        {
-            "facility_id": str(n.get("node_id") or f"{clean_station}-node-{idx}"),
-            "type": str(n.get("node_type") or "CONCOURSE"),
-            "step_free": bool(n.get("step_free", True)),
-            "status": str(n.get("status") or "OPERATIONAL"),
-        }
-        for idx, n in enumerate(nodes)
-    ]
-    accessibility_constraints = [
-        {
-            "edge_id": f"{e.get('from_node_id')}->{e.get('to_node_id')}",
-            "step_free": bool(e.get("step_free", False)),
-            "status": str(e.get("status") or "UNKNOWN"),
-        }
-        for e in edges
-        if not bool(e.get("step_free", True)) or str(e.get("status", "")).upper() != "OPEN"
-    ]
+    non_step_free_types = {"stairs", "staircase", "escalator", "steps"}
+    facilities = []
+    for idx, n in enumerate(nodes):
+        node_type = str(n.get("node_type") or "concourse")
+        node_type_lower = node_type.lower()
+        raw_status = n.get("availability_status") or n.get("status")
+        if raw_status:
+            status = str(raw_status).upper()
+        elif node_type_lower == "lift":
+            status = "UNKNOWN"
+        else:
+            status = "OPERATIONAL"
+
+        if node_type_lower in non_step_free_types:
+            is_step_free = False
+        elif node_type_lower == "lift" and status not in {"AVAILABLE", "OPERATIONAL", "OPEN"}:
+            is_step_free = False
+        else:
+            is_step_free = bool(n.get("step_free", True))
+
+        facilities.append(
+            {
+                "facility_id": str(n.get("node_id") or f"{clean_station}-node-{idx}"),
+                "type": node_type,
+                "step_free": is_step_free,
+                "status": status,
+            }
+        )
+
+    accessibility_constraints = []
+    for e in edges:
+        from_n = e.get("from_node") or e.get("from_node_id") or "UNKNOWN_FROM"
+        to_n = e.get("to_node") or e.get("to_node_id") or "UNKNOWN_TO"
+        edge_id = str(e.get("edge_id") or f"{from_n}->{to_n}")
+        edge_status = str(e.get("availability_status") or e.get("status") or "UNKNOWN").upper()
+        edge_step_free = bool(e.get("step_free", False)) and edge_status in {"AVAILABLE", "OPEN", "OPERATIONAL"}
+        if not edge_step_free or edge_status not in {"AVAILABLE", "OPEN", "OPERATIONAL"}:
+            accessibility_constraints.append(
+                {
+                    "edge_id": edge_id,
+                    "from_node": str(from_n),
+                    "to_node": str(to_n),
+                    "step_free": edge_step_free,
+                    "status": edge_status,
+                }
+            )
 
     return _json_response(
         200,
