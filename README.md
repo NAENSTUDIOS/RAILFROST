@@ -137,3 +137,13 @@ Latest observed results: **`131/131`** Python tests OK (`unittest`), `validate_p
 - **No signalling or dispatch authority:** Alert Gate emits `NOT_DISPATCHED_POLICY_ONLY` (`delivered: false`); optional SNS remains disabled (`EnableSnsDispatch='false'`).
 
 Licensed under the [MIT License](LICENSE) (`NAENSTUDIOS`).
+
+---
+
+## Final Hackathon Release (v3.2 — Enterprise UI/UX & Production Sign-Off)
+
+* **Live Production App:** `https://production.d30gviqwdgrf16.amplifyapp.com` (AWS Amplify, `ap-south-1`)
+* **Live API Endpoint:** `https://zz4srbb37j.execute-api.ap-south-1.amazonaws.com` (CloudFormation stack `railfrost-demo`)
+* **Two-Experience Architecture:** Enterprise Deep-Navy **Railway Team Command Center** (8 independent sections) + mobile-first **Passenger Portal** (5-tab bottom navigation, zero operator/AWS trace leakage).
+* **Verified Correctness & Security:** `209/209` backend tests and `32/32` frontend tests passing; semantically verified station accessibility (`step_free: false` on stairs and `UNKNOWN` lifts, real `EDGE-*` IDs); live Cognito `CUSTOM_AUTH` / `SRP` isolation and DynamoDB idempotency verified in `ap-south-1`.
+* **Handover Docs:** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md), and [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).

@@ -859,7 +859,7 @@ export function PassengerMobilePage({
       {/* Stage 9: Passenger Notifications & Station Facilities */}
       {!isPreview && (
         <>
-          <section className="rf-card" aria-label="Live Passenger Notifications">
+          <section id="rf-pax-alerts" className="rf-card" aria-label="Live Passenger Notifications">
             <div className="rf-row" style={{ justifyContent: "space-between", alignItems: "center", marginBlockEnd: "0.5rem" }}>
               <h3 className="rf-card-subtitle" style={{ margin: 0 }}>
                 Journey Alerts &amp; Notifications
@@ -886,7 +886,7 @@ export function PassengerMobilePage({
             )}
           </section>
 
-          <section className="rf-card" aria-label="Station Facilities and Step-Free Access">
+          <section id="rf-pax-stations" className="rf-card" aria-label="Station Facilities and Step-Free Access">
             <h3 className="rf-card-subtitle" style={{ marginTop: 0 }}>
               Station Facilities &amp; Step-Free Access
             </h3>
@@ -908,14 +908,56 @@ export function PassengerMobilePage({
             {facLoading && <p className="rf-muted">Checking station facilities...</p>}
             {facError && <p role="alert">{facError}</p>}
             {stationFacilities && (
-              <div className="rf-alert rf-alert--safe" role="status">
-                <strong>{facStationId} Facilities Loaded:</strong>{" "}
-                {Array.isArray(stationFacilities.facilities)
-                  ? `${stationFacilities.facilities.length} facility records available.`
-                  : "Station accessibility details updated."}
+              <div className="rf-stack" style={{ gap: "0.5rem" }}>
+                <div className="rf-alert rf-alert--safe" role="status">
+                  <strong>{facStationId} Facilities Loaded:</strong>{" "}
+                  {Array.isArray(stationFacilities.facilities)
+                    ? `${stationFacilities.facilities.length} facility records available.`
+                    : "Station accessibility details updated."}
+                </div>
+                {Array.isArray(stationFacilities.facilities) && (
+                  <div className="rf-facility-grid">
+                    {(stationFacilities.facilities as Array<Record<string, unknown>>).map((fac, idx) => {
+                      const fStatus = String(fac.status ?? "UNKNOWN").toUpperCase();
+                      const isStepFree = Boolean(fac.step_free);
+                      return (
+                        <div key={String(fac.facility_id ?? idx)} className="rf-facility-tile">
+                          <strong style={{ fontSize: "0.86rem" }}>{String(fac.facility_id ?? idx)}</strong>
+                          <span className="rf-muted" style={{ fontSize: "0.78rem", textTransform: "capitalize" }}>
+                            {String(fac.type ?? "facility").replace("_", " ")} · Status: {fStatus}
+                          </span>
+                          <span style={{ fontSize: "0.78rem", fontWeight: 600, color: isStepFree ? "var(--rf-status-safe)" : "var(--rf-status-warning)" }}>
+                            {isStepFree ? "Step-Free Verified" : "Not Step-Free / Unverified"}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </section>
+
+          <nav className="rf-passenger-bottom-nav" aria-label="Passenger mobile navigation">
+            {([
+              ["Home", "#rf-main"],
+              ["Find Journey", "#rf-main"],
+              ["My Journeys", "#rf-main"],
+              ["Alerts", "#rf-pax-alerts"],
+              ["Stations", "#rf-pax-stations"],
+            ] as const).map(([label, href]) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => {
+                  const target = document.querySelector(href);
+                  if (target) target.scrollIntoView({ behavior: "smooth" });
+                }}
+              >
+                <span>{label}</span>
+              </button>
+            ))}
+          </nav>
         </>
       )}
 
