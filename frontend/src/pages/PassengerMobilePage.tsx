@@ -949,7 +949,7 @@ export function PassengerMobilePage({
               <li><strong>SAFE:</strong> Assessed transfer margin meets minimum transfer criteria.</li>
               <li><strong>TIGHT:</strong> Limited transfer margin; proceed directly when confirmed.</li>
               <li><strong>AT RISK:</strong> Calculated margin falls below minimum transfer requirements.</li>
-              <li><strong>UNKNOWN / STALE / WITHHELD:</strong> Insufficient or outdated evidence — no unverified route advice is issued.</li>
+              <li><strong>UNKNOWN / STALE / WITHHELD:</strong> Insufficient or outdated evidence — no unconfirmed travel advice is issued.</li>
             </ul>
           </section>
 
