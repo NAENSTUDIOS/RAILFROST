@@ -246,6 +246,60 @@ export function PassengerMobilePage({
   onPassengerSessionChange,
   passengerAdvisoryOverride = null,
 }: PassengerMobilePageProps) {
+  const [notifications, setNotifications] = useState<Array<Record<string, unknown>>>([]);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifStatus, setNotifStatus] = useState<string | null>(null);
+  const [facStationId, setFacStationId] = useState("DEMO-STN-03");
+  const [stationFacilities, setStationFacilities] = useState<Record<string, unknown> | null>(null);
+  const [facLoading, setFacLoading] = useState(false);
+  const [facError, setFacError] = useState<string | null>(null);
+
+  const apiBaseUrl = (
+    import.meta.env.VITE_API_BASE_URL || "https://zz4srbb37j.execute-api.ap-south-1.amazonaws.com"
+  ).replace(/\/$/, "");
+
+  const loadPassengerNotifications = useCallback(async () => {
+    const token = passengerSession?.idToken;
+    if (!token) {
+      setNotifStatus("Sign in to your passenger account to load personalized journey alerts.");
+      return;
+    }
+    setNotifLoading(true);
+    setNotifStatus(null);
+    try {
+      const res = await fetch(`${apiBaseUrl}/v1/passenger/notifications`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error(`Status ${res.status}`);
+      const data = (await res.json()) as { notifications?: Array<Record<string, unknown>> };
+      const items = Array.isArray(data.notifications) ? data.notifications : [];
+      setNotifications(items);
+      if (items.length === 0) {
+        setNotifStatus("No active disruption alerts for your saved journeys right now.");
+      }
+    } catch {
+      setNotifStatus("Unable to refresh alerts right now. Please try again shortly.");
+    } finally {
+      setNotifLoading(false);
+    }
+  }, [apiBaseUrl, passengerSession]);
+
+  const loadStationFacilities = useCallback(async (stationId: string) => {
+    setFacStationId(stationId);
+    setFacLoading(true);
+    setFacError(null);
+    try {
+      const res = await fetch(`${apiBaseUrl}/v1/stations/${encodeURIComponent(stationId)}/facilities`);
+      if (!res.ok) throw new Error(`Status ${res.status}`);
+      const data = (await res.json()) as Record<string, unknown>;
+      setStationFacilities(data);
+    } catch {
+      setFacError("Station facility status is temporarily unavailable.");
+    } finally {
+      setFacLoading(false);
+    }
+  }, [apiBaseUrl]);
+
   const [joinedJourneys, setJoinedJourneys] = useState<PassengerJourneySummary[]>([]);
   const [journeyError, setJourneyError] = useState<TranslatedApiError | null>(null);
   const [passengerSection, setPassengerSection] = useState<"journeys" | "history" | "help" | "search">("journeys");
@@ -801,6 +855,70 @@ export function PassengerMobilePage({
           </section>
         </>
       )}
+
+      {/* Stage 9: Passenger Notifications & Station Facilities */}
+      {!isPreview && (
+        <>
+          <section className="rf-card" aria-label="Live Passenger Notifications">
+            <div className="rf-row" style={{ justifyContent: "space-between", alignItems: "center", marginBlockEnd: "0.5rem" }}>
+              <h3 className="rf-card-subtitle" style={{ margin: 0 }}>
+                Journey Alerts &amp; Notifications
+              </h3>
+              <button
+                type="button"
+                className="rf-btn"
+                disabled={notifLoading}
+                onClick={() => void loadPassengerNotifications()}
+              >
+                {notifLoading ? "Checking Alerts..." : "Refresh Alerts"}
+              </button>
+            </div>
+            {notifStatus && <p className="rf-muted" style={{ margin: 0, fontSize: "0.88rem" }}>{notifStatus}</p>}
+            {notifications.length > 0 && (
+              <ul className="rf-bullet-list" style={{ marginBlockStart: "0.5rem" }}>
+                {notifications.map((n, idx) => (
+                  <li key={String(n.notification_id ?? idx)}>
+                    <strong>{String(n.title ?? n.alert_type ?? "Journey Update")}:</strong>{" "}
+                    {String(n.message ?? n.summary ?? "Check platform boards for updates.")}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="rf-card" aria-label="Station Facilities and Step-Free Access">
+            <h3 className="rf-card-subtitle" style={{ marginTop: 0 }}>
+              Station Facilities &amp; Step-Free Access
+            </h3>
+            <p className="rf-muted" style={{ fontSize: "0.86rem", marginTop: 0 }}>
+              Check lift, escalator, ramp, and waiting-area status before you arrive at the station.
+            </p>
+            <div className="rf-row" style={{ gap: "0.45rem", marginBlockEnd: "0.65rem" }}>
+              {["DEMO-STN-03"].map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={`rf-btn ${facStationId === st && stationFacilities ? "rf-btn--active" : ""}`}
+                  onClick={() => void loadStationFacilities(st)}
+                >
+                  Check {st}
+                </button>
+              ))}
+            </div>
+            {facLoading && <p className="rf-muted">Checking station facilities...</p>}
+            {facError && <p role="alert">{facError}</p>}
+            {stationFacilities && (
+              <div className="rf-alert rf-alert--safe" role="status">
+                <strong>{facStationId} Facilities Loaded:</strong>{" "}
+                {Array.isArray(stationFacilities.facilities)
+                  ? `${stationFacilities.facilities.length} facility records available.`
+                  : "Station accessibility details updated."}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
     </div>
   );
 }

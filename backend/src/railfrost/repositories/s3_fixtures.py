@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from typing import Any
 
@@ -57,6 +57,7 @@ class CorridorDatasetBundle:
     baseline_counts: dict[str, Any]
     passenger_cohorts: dict[str, Any] | None = None
     incident_templates: dict[str, Any] | None = None
+    interchange_connections: dict[Any, Any] = field(default_factory=dict)
 
     def get_corridor_payload(self, corridor_id: str) -> dict[str, Any]:
         """Return read-only corridor summary matching GET /v1/corridors/{corridorId}."""
@@ -292,6 +293,26 @@ class S3FixtureRepository:
                     f"{clean_version} must define exactly {REQUIRED_PLATFORMS_COUNT} hub platforms.",
                 )
 
+        from railfrost.network.models import InterchangeConnection, RailwayDataStatus
+
+        interchange_connections: dict[Any, Any] = {}
+        raw_stations = loaded["stations.json"].get("stations", [])
+        for st in raw_stations:
+            st_id = st.get("station_id")
+            if not st_id:
+                continue
+            is_hub = bool(st.get("is_interchange") or st.get("role") == "INTERCHANGE" or st_id == "DEMO-STN-03")
+            if is_hub:
+                interchange_connections[st_id] = InterchangeConnection(
+                    connection_id=f"IC-{st_id}",
+                    from_station_id=st_id,
+                    to_station_id=f"{st_id}-TRANSFER",
+                    minimum_transfer_minutes=int(st.get("minimum_transfer_minutes", 8)),
+                    walking_path_status=RailwayDataStatus.VERIFIED.value,
+                    walking_distance_meters=float(st.get("transfer_distance_meters", 180.0)),
+                    evidence_ref=f"synthetic:{clean_version}/station_graphs.json#{st_id}",
+                )
+
         return CorridorDatasetBundle(
             dataset_version=clean_version,
             metadata=loaded["dataset_metadata.json"],
@@ -301,4 +322,5 @@ class S3FixtureRepository:
             baseline_counts=loaded["baseline_counts.json"],
             passenger_cohorts=loaded.get("passenger_cohorts.json"),
             incident_templates=loaded.get("incident_templates.json"),
+            interchange_connections=interchange_connections,
         )

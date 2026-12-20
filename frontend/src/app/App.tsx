@@ -65,7 +65,7 @@ export function App({
   const [viewMode, setViewMode] = useState<ViewMode>("operations");
   const [teamSection, setTeamSection] = useState<TeamSection>("overview");
   const [showSplitDemo, setShowSplitDemo] = useState(false);
-  const [selectedStationId, setSelectedStationId] = useState("NDLS");
+  const [selectedStationId, setSelectedStationId] = useState("DEMO-STN-03");
   const [facilitiesData, setFacilitiesData] = useState<Record<string, unknown> | null>(null);
   const [facilitiesLoading, setFacilitiesLoading] = useState(false);
   const [facilitiesError, setFacilitiesError] = useState<string | null>(null);
@@ -600,7 +600,7 @@ export function App({
                       Inspect step-free access, lifts, escalators, ramps, and annex capacity from <code>GET /v1/stations/&#123;stationId&#125;/facilities</code>.
                     </p>
                     <div className="rf-row" style={{ gap: "0.5rem", marginBlock: "0.75rem" }}>
-                      {["NDLS", "CNB", "PRYJ", "DDU"].map((st) => (
+                      {["DEMO-STN-03"].map((st) => (
                         <button
                           key={st}
                           type="button"
