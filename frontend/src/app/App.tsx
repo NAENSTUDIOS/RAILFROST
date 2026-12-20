@@ -571,8 +571,8 @@ export function App({
 
             {teamSection === "overview" && (() => {
               const bundle = activeScenario?.bundle ?? null;
-              const affectedStations = bundle?.engines?.fogcast?.affected_stations ?? [];
-              const legCount = bundle?.engines?.fogcast?.leg_estimates?.length ?? 0;
+              const affectedStations = bundle?.engines?.fogcast?.result?.affected_stations ?? [];
+              const legCount = bundle?.engines?.fogcast?.result?.leg_estimates?.length ?? 0;
               const engineEntries = [
                 { name: "FOGCAST", desc: "Delay propagation", obj: bundle?.engines?.fogcast as unknown as Record<string, unknown> | undefined },
                 { name: "FOGBRIDGE", desc: "Transfer risk", obj: bundle?.engines?.fogbridge as unknown as Record<string, unknown> | undefined },
@@ -665,7 +665,7 @@ export function App({
             })()}
 
             {teamSection === "network" && (() => {
-              const rawLegs = (activeScenario?.bundle?.engines?.fogcast?.leg_estimates ?? []) as unknown as Array<Record<string, unknown>>;
+              const rawLegs = (activeScenario?.bundle?.engines?.fogcast?.result?.leg_estimates ?? []) as unknown as Array<Record<string, unknown>>;
               const q = networkSearch.trim().toLowerCase();
               const filteredLegs = rawLegs.filter((leg) => {
                 if (!q) return true;
