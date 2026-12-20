@@ -69,6 +69,8 @@ export function App({
   const [facilitiesData, setFacilitiesData] = useState<Record<string, unknown> | null>(null);
   const [facilitiesLoading, setFacilitiesLoading] = useState(false);
   const [facilitiesError, setFacilitiesError] = useState<string | null>(null);
+  const [networkSearch, setNetworkSearch] = useState("");
+  const [selectedLegKey, setSelectedLegKey] = useState<string | null>(null);
 
   const loadStationFacilities = async (stationId: string) => {
     setSelectedStationId(stationId);
@@ -567,7 +569,18 @@ export function App({
               </div>
             )}
 
-            {teamSection === "overview" && (
+            {teamSection === "overview" && (() => {
+              const bundle = activeScenario?.bundle ?? null;
+              const affectedStations = bundle?.engines?.fogcast?.payload?.affected_stations ?? [];
+              const legCount = bundle?.engines?.fogcast?.payload?.leg_estimates?.length ?? 0;
+              const engineEntries = [
+                { name: "FOGCAST", desc: "Delay propagation", obj: bundle?.engines?.fogcast as unknown as Record<string, unknown> | undefined },
+                { name: "FOGBRIDGE", desc: "Transfer risk", obj: bundle?.engines?.fogbridge as unknown as Record<string, unknown> | undefined },
+                { name: "PLATFORMFLOW", desc: "Station pressure", obj: bundle?.engines?.platformflow as unknown as Record<string, unknown> | undefined },
+                { name: "JOURNEYGUARD", desc: "Step-free routing", obj: bundle?.engines?.journeyguard as unknown as Record<string, unknown> | undefined },
+                { name: "ALERT_GATE", desc: "Guidance policy", obj: bundle?.engines?.alert_gate as unknown as Record<string, unknown> | undefined },
+              ];
+              return (
               <section aria-label="Command Overview" className="rf-stack">
                 <div className="rf-status-toolbar">
                   <div>
@@ -580,6 +593,55 @@ export function App({
                   >
                     {showSplitDemo ? "Hide Split Live Demo" : "Open Split Live Demo"}
                   </button>
+                </div>
+
+                <div className="rf-card" aria-label="Operational Summary KPIs">
+                  <div className="rf-kv-grid" style={{ marginTop: 0 }}>
+                    <div className="rf-kv-box">
+                      <div className="rf-kv-label">Scenario State</div>
+                      <div className="rf-kv-value">
+                        <StatusBadge tone={toneForStatus(activeScenario?.state ?? "UNAVAILABLE")} label={activeScenario?.state ?? "NO ACTIVE SCENARIO"} />
+                      </div>
+                    </div>
+                    <div className="rf-kv-box">
+                      <div className="rf-kv-label">Affected Stations / Legs</div>
+                      <div className="rf-kv-value">
+                        {bundle ? `${affectedStations.length} stations · ${legCount} legs` : "UNAVAILABLE"}
+                      </div>
+                    </div>
+                    <div className="rf-kv-box">
+                      <div className="rf-kv-label">Transfer Risk (FOGBRIDGE)</div>
+                      <div className="rf-kv-value">
+                        <StatusBadge tone={toneForStatus(bundle?.summary?.fogbridge_risk_band ?? "UNAVAILABLE")} label={bundle?.summary?.fogbridge_risk_band ?? "UNAVAILABLE"} />
+                      </div>
+                    </div>
+                    <div className="rf-kv-box">
+                      <div className="rf-kv-label">Publication Gate (ALERT_GATE)</div>
+                      <div className="rf-kv-value">
+                        <StatusBadge tone={toneForStatus(bundle?.summary?.alert_gate_decision ?? "UNAVAILABLE")} label={bundle?.summary?.alert_gate_decision ?? "UNAVAILABLE"} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ marginTop: "12px" }}>
+                    <div className="rf-kv-label">Five-Engine Pipeline (Execution vs. Assessment)</div>
+                    <div className="rf-facility-grid" style={{ marginTop: "6px" }}>
+                      {engineEntries.map((eng) => {
+                        const execState = bundle ? "COMPLETED" : "PENDING";
+                        const assessState = String(eng.obj?.status ?? (bundle ? "UNKNOWN" : "UNAVAILABLE")).toUpperCase();
+                        return (
+                          <div key={eng.name} className="rf-facility-tile">
+                            <strong style={{ fontSize: "0.84rem" }}>{eng.name}</strong>
+                            <span className="rf-muted" style={{ fontSize: "0.76rem" }}>{eng.desc}</span>
+                            <div className="rf-row" style={{ gap: "4px", flexWrap: "wrap" }}>
+                              <StatusBadge tone={toneForStatus(execState)} label={`Exec: ${execState}`} />
+                              <StatusBadge tone={toneForStatus(assessState)} label={assessState} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
                 {showSplitDemo && <PublicSplitDemo scenario={activeScenario} isPolling={isPolling} />}
                 <OperationsCommandPage
@@ -599,16 +661,84 @@ export function App({
                   onSubmitScenario={handleSubmitScenario}
                 />
               </section>
-            )}
+              );
+            })()}
 
-            {teamSection === "network" && (
+            {teamSection === "network" && (() => {
+              const rawLegs = (activeScenario?.bundle?.engines?.fogcast?.payload?.leg_estimates ?? []) as unknown as Array<Record<string, unknown>>;
+              const q = networkSearch.trim().toLowerCase();
+              const filteredLegs = rawLegs.filter((leg) => {
+                if (!q) return true;
+                return JSON.stringify(leg).toLowerCase().includes(q);
+              });
+              const activeLeg = filteredLegs.find((l, i) => `${String(l.service_id ?? "")}-${String(l.station_id ?? i)}` === selectedLegKey) ?? filteredLegs[0] ?? null;
+              return (
               <section aria-label="Network Operations" className="rf-stack">
                 <div className="rf-card">
-                  <h2 style={{ marginTop: 0 }}>Network Operations — Corridor Control</h2>
-                  <p className="rf-muted">
-                    Active synthetic corridor: <strong>DEMO-FOG-CORRIDOR-1</strong> (demo-corridor-v1).
-                    Submit controlled disruptions below to propagate delays through EventBridge -&gt; SQS -&gt; Worker Lambda.
-                  </p>
+                  <div className="rf-row" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+                    <div>
+                      <h2 style={{ margin: 0 }}>Network Operations — Corridor Control</h2>
+                      <p className="rf-muted" style={{ margin: "4px 0 0" }}>
+                        Active synthetic corridor: <strong>{activeScenario?.corridor_id ?? "DEMO-FOG-CORRIDOR-1"}</strong> (demo-corridor-v1).
+                      </p>
+                    </div>
+                    <input
+                      type="search"
+                      aria-label="Filter corridor services or stations"
+                      placeholder="Filter service or station..."
+                      value={networkSearch}
+                      onChange={(e) => setNetworkSearch(e.target.value)}
+                      style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid var(--rf-border-subtle)", minWidth: "220px" }}
+                    />
+                  </div>
+
+                  {filteredLegs.length > 0 ? (
+                    <div style={{ marginTop: "12px", overflowX: "auto" }}>
+                      <table className="rf-table">
+                        <thead>
+                          <tr>
+                            <th>Service</th>
+                            <th>Station</th>
+                            <th>Predicted Delay</th>
+                            <th>Status</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredLegs.map((leg, idx) => {
+                            const key = `${String(leg.service_id ?? "")}-${String(leg.station_id ?? idx)}`;
+                            const delayVal = leg.predicted_delay_minutes ?? leg.propagated_delay_minutes ?? leg.delay_minutes;
+                            const legStatus = String(leg.status ?? (typeof delayVal === "number" && delayVal > 0 ? "AT_RISK" : "UNKNOWN")).toUpperCase();
+                            return (
+                              <tr key={key}>
+                                <td className="rf-mono">{String(leg.service_id ?? "UNKNOWN")}</td>
+                                <td className="rf-mono">{String(leg.station_id ?? leg.to_station_id ?? "UNKNOWN")}</td>
+                                <td>{typeof delayVal === "number" ? `+${delayVal} min` : "UNKNOWN"}</td>
+                                <td><StatusBadge tone={toneForStatus(legStatus)} label={legStatus} /></td>
+                                <td>
+                                  <button type="button" className="rf-btn" onClick={() => setSelectedLegKey(key)}>
+                                    Inspect
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                      {activeLeg && (
+                        <div className="rf-kv-box" style={{ marginTop: "12px" }}>
+                          <div className="rf-kv-label">Selected Service Leg Detail</div>
+                          <div className="rf-mono" style={{ fontSize: "0.82rem", whiteSpace: "pre-wrap" }}>
+                            {JSON.stringify(activeLeg, null, 2)}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="rf-alert rf-alert--unknown" style={{ marginTop: "12px" }} role="status">
+                      No propagated service legs loaded yet. Submit or select a synthetic disruption scenario below to populate corridor service estimates.
+                    </div>
+                  )}
                 </div>
                 <OperationsCommandPage
                   apiClient={apiClient}
@@ -627,7 +757,8 @@ export function App({
                   onSubmitScenario={handleSubmitScenario}
                 />
               </section>
-            )}
+              );
+            })()}
 
             {teamSection === "intelligence" && (
               <section aria-label="Autonomous Intelligence" className="rf-stack">

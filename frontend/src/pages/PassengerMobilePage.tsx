@@ -938,13 +938,28 @@ export function PassengerMobilePage({
             )}
           </section>
 
+          <section id="rf-pax-help" className="rf-card" aria-label="Help and Status Guide">
+            <h3 className="rf-card-subtitle" style={{ marginTop: 0 }}>
+              Help, Synthetic Disclosure &amp; Status Guide
+            </h3>
+            <p className="rf-muted" style={{ fontSize: "0.86rem", marginTop: 0 }}>
+              RAILFROST is a synthetic railway simulation and decision-support companion. Schedules, disruptions, and station facilities are synthetic and are not live railway operations.
+            </p>
+            <ul className="rf-bullet-list" style={{ fontSize: "0.84rem" }}>
+              <li><strong>SAFE:</strong> Assessed transfer margin meets minimum transfer criteria.</li>
+              <li><strong>TIGHT:</strong> Limited transfer margin; proceed directly when confirmed.</li>
+              <li><strong>AT RISK:</strong> Calculated margin falls below minimum transfer requirements.</li>
+              <li><strong>UNKNOWN / STALE / WITHHELD:</strong> Insufficient or outdated evidence — no unverified route advice is issued.</li>
+            </ul>
+          </section>
+
           <nav className="rf-passenger-bottom-nav" aria-label="Passenger mobile navigation">
             {([
               ["Home", "#rf-main"],
-              ["Find Journey", "#rf-main"],
-              ["My Journeys", "#rf-main"],
+              ["Journeys", "#rf-main"],
               ["Alerts", "#rf-pax-alerts"],
               ["Stations", "#rf-pax-stations"],
+              ["Help", "#rf-pax-help"],
             ] as const).map(([label, href]) => (
               <button
                 key={label}
