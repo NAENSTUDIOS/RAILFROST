@@ -1,0 +1,581 @@
+name: Deploy RAILFROST Judge
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_backend:
+        description: Execute a previously reviewed Judge CloudFormation change set
+        required: true
+        type: boolean
+        default: false
+      change_set_arn:
+        description: Exact change set ARN from the reviewed plan run (required when deploy_backend is true)
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: railfrost-judge-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+  STACK_NAME: railfrost-judge-prod
+  TEMPLATE: infrastructure/judge-template.yaml
+
+jobs:
+  plan:
+    name: Validate, package, and create unexecuted change set
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/feature/judge-workspace-final-stages'
+    outputs:
+      change_set_arn: ${{ steps.change-set.outputs.arn }}
+      change_set_type: ${{ steps.change-set.outputs.type }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out feature branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Require a prior successful plan run before deployment
+        if: inputs.deploy_backend == true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-judge.yml/runs?branch=${GITHUB_REF_NAME}&per_page=100" \
+            > workflow-runs.json
+          if ! jq -e --arg sha "$GITHUB_SHA" --argjson current "$GITHUB_RUN_ID" '
+            any(.workflow_runs[];
+              .id != $current
+              and .head_sha == $sha
+              and .status == "completed"
+              and .conclusion == "success")
+          ' workflow-runs.json >/dev/null; then
+            echo "::error::A successful plan-only run for this commit must complete before deployment."
+            exit 1
+          fi
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_JUDGE_DEPLOY_ROLE_ARN }}
+          role-session-name: gha-judge-plan-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+
+      - name: Confirm assumed deployment identity
+        run: aws sts get-caller-identity --query Arn --output text >/dev/null
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up SAM CLI
+        uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - name: Validate required repository variables
+        shell: bash
+        env:
+          ROLE_ARN: ${{ vars.AWS_JUDGE_DEPLOY_ROLE_ARN }}
+          FIXTURES_BUCKET: ${{ vars.JUDGE_FIXTURES_BUCKET }}
+          ARTIFACT_BUCKET: ${{ vars.SAM_ARTIFACT_BUCKET }}
+          AMPLIFY_APP_ID: ${{ vars.AMPLIFY_APP_ID }}
+          AMPLIFY_BRANCH: ${{ vars.AMPLIFY_PRODUCTION_BRANCH }}
+        run: |
+          set -euo pipefail
+          for pair in \
+            "AWS_JUDGE_DEPLOY_ROLE_ARN:$ROLE_ARN" \
+            "JUDGE_FIXTURES_BUCKET:$FIXTURES_BUCKET" \
+            "SAM_ARTIFACT_BUCKET:$ARTIFACT_BUCKET" \
+            "AMPLIFY_APP_ID:$AMPLIFY_APP_ID" \
+            "AMPLIFY_PRODUCTION_BRANCH:$AMPLIFY_BRANCH"; do
+            name="${pair%%:*}"
+            value="${pair#*:}"
+            if [[ -z "$value" ]]; then
+              echo "::error::Missing repository variable $name"
+              exit 1
+            fi
+          done
+          if [[ "$ROLE_ARN" != arn:aws:iam::*:role/* ]]; then
+            echo "::error::AWS_JUDGE_DEPLOY_ROLE_ARN must be an IAM role ARN."
+            exit 1
+          fi
+
+      - name: Validate Judge SAM template
+        run: sam validate --lint --template-file "$TEMPLATE"
+
+      - name: Build Judge SAM application
+        run: sam build --template-file "$TEMPLATE" --build-dir .aws-sam/judge-build
+
+      - name: Package Lambda artifacts
+        shell: bash
+        env:
+          ARTIFACT_BUCKET: ${{ vars.SAM_ARTIFACT_BUCKET }}
+        run: |
+          set -euo pipefail
+          sam package \
+            --template-file .aws-sam/judge-build/template.yaml \
+            --s3-bucket "$ARTIFACT_BUCKET" \
+            --s3-prefix "railfrost-judge/${GITHUB_SHA}/${GITHUB_RUN_ID}" \
+            --region "$AWS_REGION" \
+            --output-template-file .aws-sam/judge-packaged.yaml
+
+      - name: Create unexecuted CloudFormation change set
+        id: change-set
+        shell: bash
+        env:
+          FIXTURES_BUCKET: ${{ vars.JUDGE_FIXTURES_BUCKET }}
+          ARTIFACT_BUCKET: ${{ vars.SAM_ARTIFACT_BUCKET }}
+          AMPLIFY_APP_ID: ${{ vars.AMPLIFY_APP_ID }}
+          AMPLIFY_BRANCH: ${{ vars.AMPLIFY_PRODUCTION_BRANCH }}
+        run: |
+          set -euo pipefail
+          if aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --region "$AWS_REGION" >/dev/null 2>&1; then
+            stack_operation=UPDATE
+          else
+            stack_operation=CREATE
+          fi
+
+          change_set_name="judge-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          aws cloudformation create-change-set \
+            --stack-name "$STACK_NAME" \
+            --change-set-name "$change_set_name" \
+            --change-set-type "$stack_operation" \
+            --template-body file://.aws-sam/judge-packaged.yaml \
+            --parameters \
+              "ParameterKey=ExistingFixturesBucketName,ParameterValue=${FIXTURES_BUCKET}" \
+              "ParameterKey=AllowedCorsOrigin,ParameterValue=https://${AMPLIFY_BRANCH}.${AMPLIFY_APP_ID}.amplifyapp.com" \
+            --capabilities CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
+            --tags "Key=Application,Value=RAILFROST" "Key=Environment,Value=prod" "Key=ManagedBy,Value=GitHubActions" "Key=CodeRevision,Value=${GITHUB_SHA}" \
+            --region "$AWS_REGION" \
+            > .aws-sam/change-set-create.json
+
+          change_set_arn="$(jq -r '.Id' .aws-sam/change-set-create.json)"
+          echo "arn=$change_set_arn" >> "$GITHUB_OUTPUT"
+          echo "type=$stack_operation" >> "$GITHUB_OUTPUT"
+
+          if ! aws cloudformation wait change-set-create-complete \
+            --stack-name "$STACK_NAME" \
+            --change-set-name "$change_set_arn" \
+            --region "$AWS_REGION"; then
+            aws cloudformation describe-change-set \
+              --stack-name "$STACK_NAME" \
+              --change-set-name "$change_set_arn" \
+              --region "$AWS_REGION" > .aws-sam/change-set.json || true
+            if jq -e '.StatusReason | strings | contains("didn'\''t contain changes")' \
+              .aws-sam/change-set.json >/dev/null; then
+              echo "::notice::No infrastructure changes were proposed."
+              exit 0
+            fi
+            cat .aws-sam/change-set.json
+            exit 1
+          fi
+
+          aws cloudformation describe-change-set \
+            --stack-name "$STACK_NAME" \
+            --change-set-name "$change_set_arn" \
+            --region "$AWS_REGION" > .aws-sam/change-set.json
+
+          jq -r '
+            .Changes[]
+            | [.ResourceChange.Action,
+               .ResourceChange.LogicalResourceId,
+               .ResourceChange.ResourceType,
+               (.ResourceChange.Replacement // "N/A")]
+            | @tsv
+          ' .aws-sam/change-set.json > .aws-sam/change-summary.tsv
+
+          if jq -e '
+            [.Changes[].ResourceChange
+             | select(
+                 .Action == "Remove"
+                 or .Replacement == "True"
+                 or .Replacement == "Conditional"
+                 or ((.LogicalResourceId | startswith("Judge")) | not)
+               )]
+            | length == 0
+          ' .aws-sam/change-set.json >/dev/null; then
+            echo "Change set contains only Judge resources and no removals or replacements."
+          else
+            echo "::error::Unsafe change set: it changes a non-Judge resource or removes/replaces a resource."
+            exit 1
+          fi
+
+      - name: Publish plan summary
+        if: always() && steps.change-set.outputs.arn != ''
+        shell: bash
+        env:
+          CHANGE_SET_ARN: ${{ steps.change-set.outputs.arn }}
+          CHANGE_SET_TYPE: ${{ steps.change-set.outputs.type }}
+        run: |
+          {
+            echo "## Judge CloudFormation change-set plan"
+            echo
+            echo "- Stack: \`$STACK_NAME\`"
+            echo "- Operation: \`$CHANGE_SET_TYPE\`"
+            echo "- Change set ARN: \`$CHANGE_SET_ARN\`"
+            echo "- Status: **Created for review only; not executed by this job.**"
+            echo
+            echo "| Action | Resource | Type | Replacement |"
+            echo "|---|---|---|---|"
+            if [[ -s .aws-sam/change-summary.tsv ]]; then
+              awk -F '\t' '{ printf "| %s | `%s` | `%s` | %s |\n", $1, $2, $3, $4 }' .aws-sam/change-summary.tsv
+            else
+              echo "| No changes | — | — | — |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload full change-set details
+        if: always() && hashFiles('.aws-sam/change-set.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: judge-change-set-${{ github.run_id }}
+          path: |
+            .aws-sam/change-set.json
+            .aws-sam/judge-packaged.yaml
+          if-no-files-found: warn
+          retention-days: 30
+
+  approve-backend:
+    name: Production approval for Judge backend
+    needs: plan
+    if: inputs.deploy_backend == true
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    permissions:
+      contents: read
+    steps:
+      - name: Confirm production approval
+        run: echo "Production environment approval granted."
+
+  deploy-backend:
+    name: Execute reviewed Judge change set
+    needs: [plan, approve-backend]
+    if: inputs.deploy_backend == true
+    runs-on: ubuntu-latest
+    outputs:
+      api_url: ${{ steps.wait-stack.outputs.JudgeApiEndpoint }}
+      pool_id: ${{ steps.wait-stack.outputs.JudgeUserPoolId }}
+      client_id: ${{ steps.wait-stack.outputs.JudgeUserPoolClientId }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_JUDGE_DEPLOY_ROLE_ARN }}
+          role-session-name: gha-judge-deploy-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+
+      - name: Confirm assumed deployment identity
+        run: aws sts get-caller-identity --query Arn --output text >/dev/null
+
+      - name: Validate reviewed change set identity
+        id: verify
+        shell: bash
+        env:
+          CHANGE_SET_ARN: ${{ inputs.change_set_arn }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CHANGE_SET_ARN" ]]; then
+            echo "::error::Provide the exact change-set ARN from a reviewed plan run."
+            exit 1
+          fi
+          aws cloudformation describe-change-set \
+            --stack-name "$STACK_NAME" \
+            --change-set-name "$CHANGE_SET_ARN" \
+            --region "$AWS_REGION" > change-set-to-execute.json
+          jq -e --arg stack "$STACK_NAME" --arg revision "$GITHUB_SHA" '
+            .StackName == $stack
+            and .Status == "CREATE_COMPLETE"
+            and any(.Tags[]?; .Key == "CodeRevision" and .Value == $revision)
+            and ([.Changes[].ResourceChange
+                  | select(
+                      .Action == "Remove"
+                      or .Replacement == "True"
+                      or .Replacement == "Conditional"
+                      or ((.LogicalResourceId | startswith("Judge")) | not)
+                    )]
+                | length == 0)
+          ' change-set-to-execute.json >/dev/null
+          echo "type=$(jq -r '.ChangeSetType' change-set-to-execute.json)" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Approved Judge deployment"
+            echo
+            echo "- Stack: \`$STACK_NAME\`"
+            echo "- Change set: \`$CHANGE_SET_ARN\`"
+            echo "- Operation: \`$(jq -r '.ChangeSetType' change-set-to-execute.json)\`"
+            echo "- Changes outside Judge resources: none"
+            echo "- Resource removals/replacements: none"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Execute approved change set
+        env:
+          CHANGE_SET_ARN: ${{ inputs.change_set_arn }}
+        run: |
+          aws cloudformation execute-change-set \
+            --stack-name "$STACK_NAME" \
+            --change-set-name "$CHANGE_SET_ARN" \
+            --region "$AWS_REGION"
+
+      - name: Wait for Judge stack
+        id: wait-stack
+        shell: bash
+        env:
+          CHANGE_SET_TYPE: ${{ steps.verify.outputs.type }}
+        run: |
+          set -euo pipefail
+          if [[ "$CHANGE_SET_TYPE" == "CREATE" ]]; then
+            aws cloudformation wait stack-create-complete --stack-name "$STACK_NAME" --region "$AWS_REGION"
+          else
+            aws cloudformation wait stack-update-complete --stack-name "$STACK_NAME" --region "$AWS_REGION"
+          fi
+          aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --region "$AWS_REGION" \
+            --query 'Stacks[0].{Status:StackStatus,Outputs:Outputs}' \
+            --output json | tee judge-stack-outputs.json
+          {
+            echo
+            echo '```json'
+            cat judge-stack-outputs.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.Outputs[] | "\(.OutputKey)=\(.OutputValue)"' judge-stack-outputs.json >> "$GITHUB_OUTPUT"
+
+      - name: Upload deployed stack outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: judge-stack-outputs-${{ github.run_id }}
+          path: judge-stack-outputs.json
+          retention-days: 30
+
+  approve-frontend:
+    name: Production approval for Judge frontend
+    needs: deploy-backend
+    if: inputs.deploy_backend == true
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    permissions:
+      contents: read
+    steps:
+      - name: Confirm production approval
+        run: echo "Production frontend approval granted."
+
+  publish-frontend:
+    name: Publish Judge frontend to existing Amplify app
+    needs: [deploy-backend, approve-frontend]
+    if: inputs.deploy_backend == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out feature branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_JUDGE_DEPLOY_ROLE_ARN }}
+          role-session-name: gha-judge-frontend-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+
+      - name: Confirm assumed deployment identity
+        run: aws sts get-caller-identity --query Arn --output text >/dev/null
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Resolve deployed Judge configuration
+        id: outputs
+        shell: bash
+        env:
+          AMPLIFY_APP_ID: ${{ vars.AMPLIFY_APP_ID }}
+          AMPLIFY_BRANCH: ${{ vars.AMPLIFY_PRODUCTION_BRANCH }}
+        run: |
+          set -euo pipefail
+          if [[ "$AMPLIFY_APP_ID" != "d30gviqwdgrf16" ]]; then
+            echo "::error::AMPLIFY_APP_ID must identify the approved existing production app."
+            exit 1
+          fi
+          test -n "$AMPLIFY_BRANCH"
+          aws amplify get-branch \
+            --app-id "$AMPLIFY_APP_ID" \
+            --branch-name "$AMPLIFY_BRANCH" \
+            --region "$AWS_REGION" >/dev/null
+          aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --region "$AWS_REGION" \
+            --query 'Stacks[0].Outputs' \
+            --output json > judge-outputs.json
+          output() { jq -er --arg key "$1" '.[] | select(.OutputKey == $key) | .OutputValue' judge-outputs.json; }
+          echo "api_url=$(output JudgeApiEndpoint)" >> "$GITHUB_OUTPUT"
+          echo "pool_id=$(output JudgeUserPoolId)" >> "$GITHUB_OUTPUT"
+          echo "client_id=$(output JudgeUserPoolClientId)" >> "$GITHUB_OUTPUT"
+
+      - name: Inspect and preserve current Amplify rewrite rules
+        id: rewrites
+        shell: bash
+        env:
+          AMPLIFY_APP_ID: ${{ vars.AMPLIFY_APP_ID }}
+        run: |
+          set -euo pipefail
+          aws amplify get-app --app-id "$AMPLIFY_APP_ID" --region "$AWS_REGION" \
+            --query 'app.customRules' --output json > amplify-rules.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("amplify-rules.json")
+          raw = json.loads(path.read_text())
+          rules = raw if isinstance(raw, list) else []
+          required = {"/judge", "/judge/<*>"}
+          present = {
+              rule.get("source")
+              for rule in rules
+              if rule.get("target") == "/index.html" and rule.get("status") == "200"
+          }
+          Path("judge-rules-state.txt").write_text(
+              "existing" if required.issubset(present) else "missing"
+          )
+          PY
+          echo "state=$(cat judge-rules-state.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Build and verify frontend
+        working-directory: frontend
+        env:
+          VITE_JUDGE_API_URL: ${{ needs.deploy-backend.outputs.api_url }}
+          VITE_JUDGE_USER_POOL_ID: ${{ needs.deploy-backend.outputs.pool_id }}
+          VITE_JUDGE_CLIENT_ID: ${{ needs.deploy-backend.outputs.client_id }}
+          VITE_RAILFROST_AWS_REGION: ap-south-1
+        run: |
+          npm ci
+          npm test -- --run
+          npm run typecheck
+          npm run build
+
+      - name: Add Judge SPA routes without replacing unrelated rules
+        if: steps.rewrites.outputs.state == 'missing'
+        shell: bash
+        env:
+          AMPLIFY_APP_ID: ${{ vars.AMPLIFY_APP_ID }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rules = json.loads(Path("amplify-rules.json").read_text())
+          if not isinstance(rules, list):
+              rules = []
+          additions = [
+              {"source": "/judge", "target": "/index.html", "status": "200"},
+              {"source": "/judge/<*>", "target": "/index.html", "status": "200"},
+          ]
+          existing_sources = {rule.get("source") for rule in rules}
+          additions = [rule for rule in additions if rule["source"] not in existing_sources]
+          fallback_index = next(
+              (i for i, rule in enumerate(rules)
+               if rule.get("status") == "200" and rule.get("target") == "/index.html"),
+              len(rules),
+          )
+          rules[fallback_index:fallback_index] = additions
+          Path("amplify-rules-updated.json").write_text(json.dumps(rules))
+          PY
+          aws amplify update-app \
+            --app-id "$AMPLIFY_APP_ID" \
+            --custom-rules file://amplify-rules-updated.json \
+            --region "$AWS_REGION" >/dev/null
+
+      - name: Publish built frontend to existing Amplify branch
+        shell: bash
+        working-directory: frontend
+        env:
+          AMPLIFY_APP_ID: ${{ vars.AMPLIFY_APP_ID }}
+          AMPLIFY_BRANCH: ${{ vars.AMPLIFY_PRODUCTION_BRANCH }}
+        run: |
+          set -euo pipefail
+          package="railfrost-judge-frontend-${GITHUB_RUN_ID}.zip"
+          (cd dist && zip -qr "../${package}" .)
+          key="railfrost-judge-frontend/${GITHUB_SHA}/${GITHUB_RUN_ID}/${package}"
+          aws s3 cp "$package" "s3://${{ vars.SAM_ARTIFACT_BUCKET }}/${key}" --region "$AWS_REGION"
+          source_url="$(aws s3 presign "s3://${{ vars.SAM_ARTIFACT_BUCKET }}/${key}" --expires-in 3600 --region "$AWS_REGION")"
+          job_id="$(aws amplify start-deployment \
+            --app-id "$AMPLIFY_APP_ID" \
+            --branch-name "$AMPLIFY_BRANCH" \
+            --source-url "$source_url" \
+            --region "$AWS_REGION" \
+            --query 'jobSummary.jobId' --output text)"
+          echo "Amplify deployment job: $job_id"
+          for attempt in $(seq 1 60); do
+            aws amplify get-job \
+              --app-id "$AMPLIFY_APP_ID" \
+              --branch-name "$AMPLIFY_BRANCH" \
+              --job-id "$job_id" \
+              --region "$AWS_REGION" \
+              --query 'job.summary.{jobId:jobId,status:status}' \
+              --output json > amplify-job.json
+            status="$(jq -r '.status' amplify-job.json)"
+            if [[ "$status" == "SUCCEED" ]]; then
+              cat amplify-job.json
+              exit 0
+            fi
+            if [[ "$status" == "FAILED" || "$status" == "CANCELLED" ]]; then
+              cat amplify-job.json
+              echo "::error::Amplify deployment ended with status $status."
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "::error::Timed out waiting for Amplify deployment job $job_id."
+          exit 1
+
+      - name: Smoke-test production routes and anonymous Judge API rejection
+        shell: bash
+        env:
+          AMPLIFY_APP_ID: ${{ vars.AMPLIFY_APP_ID }}
+          AMPLIFY_BRANCH: ${{ vars.AMPLIFY_PRODUCTION_BRANCH }}
+          API_URL: ${{ needs.deploy-backend.outputs.api_url }}
+          POOL_ID: ${{ needs.deploy-backend.outputs.pool_id }}
+          CLIENT_ID: ${{ needs.deploy-backend.outputs.client_id }}
+        run: |
+          set -euo pipefail
+          base_url="https://${AMPLIFY_BRANCH}.${AMPLIFY_APP_ID}.amplifyapp.com"
+          for route in / /judge /judge/workspace; do
+            curl --fail --silent --show-error --output /dev/null "${base_url}${route}"
+            echo "HTTP route available: ${route}"
+          done
+          api_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            "${API_URL}/v1/judge/scenarios")"
+          if [[ "$api_status" != "401" && "$api_status" != "403" ]]; then
+            echo "::error::Unauthenticated Judge API request returned HTTP $api_status (expected 401 or 403)."
+            exit 1
+          fi
+          echo "Unauthenticated Judge API request rejected with HTTP $api_status."
+          grep -RFq "$API_URL" frontend/dist/assets
+          grep -RFq "$POOL_ID" frontend/dist/assets
+          grep -RFq "$CLIENT_ID" frontend/dist/assets
+          echo "Built frontend contains the deployed Judge API and Cognito public configuration."
