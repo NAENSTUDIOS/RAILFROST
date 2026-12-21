@@ -36,7 +36,7 @@ The separate maintainer-only Command Center still requires a valid, temporary on
 > [!IMPORTANT]
 > **Deployment status:** The production demo link above is the existing entry point. The public Judge Preview and self-service Judge Workspace implementation are source additions; the separate `railfrost-judge-prod` SAM template is not deployed or live-verified. Deployment uses the plan-first GitHub Actions OIDC workflow and requires the OIDC role, repository variables, and protected `production` environment described in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
-> **GitHub Actions deployment:** The OIDC workflow’s default run only creates an unexecuted Judge change set. AWS OIDC setup, protected production environment, required repository variables, review, execution, and Amplify publication are documented in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+> **GitHub Actions deployment:** After the workflow is merged to the default branch, its default run only creates an unexecuted Judge change set. AWS OIDC setup, the protected production environment, required repository variables, review, execution, and Amplify publication are documented in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 > **Synthetic Data & Non-Railway Notice:** Corridor stations (`DEMO-STN-01`–`06`), train services (`DEMO-SVC-101`, `201`, `901`), capacities, and occupancy baselines in [`datasets/demo-corridor-v1/`](datasets/demo-corridor-v1/README.md) are **strictly synthetic (`DEMO_DATA` / `SIMULATED`)**. RAILFROST is **not** affiliated with Indian Railways, NTES, or CRIS, and never emits signalling, dispatch, speed, or platform-allocation commands.
 
 ---
