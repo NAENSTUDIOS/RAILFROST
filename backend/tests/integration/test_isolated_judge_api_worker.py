@@ -1,12 +1,85 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
-from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fixtures.aws_fakes import InMemoryDynamoDBClient
+from railfrost.judge.api import lambda_handler as judge_api_handler
 from railfrost.judge.repository import JudgeRepository
 from railfrost.judge.worker import lambda_handler as judge_worker_handler
+
+
+def test_judge_api_rejects_access_tokens() -> None:
+    response = judge_api_handler({
+        "requestContext": {
+            "authorizer": {
+                "jwt": {
+                    "claims": {
+                        "sub": "judge-sub-a",
+                        "cognito:groups": ["judge"],
+                        "token_use": "access",
+                        "client_id": "judge-client",
+                    }
+                }
+            }
+        }
+    })
+
+    assert response["statusCode"] == 401
+    assert '"code":"JUDGE_ID_TOKEN_REQUIRED"' in response["body"]
+
+
+def test_judge_api_returns_existing_scenario_for_concurrent_idempotency_replay() -> None:
+    repository = Mock()
+    repository.get_idempotency.side_effect = [
+        None,
+        {"scenario_id": "scn_prior", "input_hash": "a" * 64},
+    ]
+    repository.create_scenario.side_effect = ValueError("JUDGE_IDEMPOTENT_REPLAY")
+    repository.get_scenario.return_value = {"state": "ACCEPTED"}
+    scenario_context = Mock(input_hash="a" * 64)
+    scenario_context.to_dict.return_value = {}
+    event = {
+        "requestContext": {
+            "http": {"method": "POST"},
+            "authorizer": {
+                "jwt": {
+                    "claims": {
+                        "sub": "judge-sub-a",
+                        "cognito:groups": ["judge"],
+                        "token_use": "id",
+                        "aud": "judge-client",
+                    }
+                }
+            },
+        },
+        "rawPath": "/v1/judge/scenarios",
+        "headers": {"idempotency-key": "judge-idempotency-race"},
+        "body": "{}",
+    }
+
+    with (
+        patch.dict("os.environ", {
+            "RAILFROST_JUDGE_TABLE_NAME": "judge-table",
+            "RAILFROST_JUDGE_CLIENT_ID": "judge-client",
+            "RAILFROST_FIXTURES_BUCKET": "fixtures",
+        }),
+        patch("railfrost.judge.api.JudgeRepository", return_value=repository),
+        patch("railfrost.judge.api.S3FixtureRepository"),
+        patch(
+            "railfrost.judge.api._build_scenario_context_and_route",
+            return_value=(scenario_context, "origin", "destination"),
+        ),
+    ):
+        response = judge_api_handler(event)
+
+    assert response["statusCode"] == 202
+    assert json.loads(response["body"]) == {
+        "scenario_id": "scn_prior",
+        "state": "ACCEPTED",
+        "idempotent_replay": True,
+    }
 
 
 def test_judge_repository_owner_partition_and_quota() -> None:

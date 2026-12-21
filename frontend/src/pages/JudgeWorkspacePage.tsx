@@ -30,7 +30,10 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 function resultEnginePanels(response: JudgeScenarioResponse | null) {
   const bundle = asRecord(response?.bundle);
-  return asRecord(bundle.engines);
+  return {
+    ...asRecord(bundle.engines),
+    alert_gate: bundle.alert_gate,
+  };
 }
 
 export function JudgeWorkspacePage() {

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from typing import Any, Mapping
 
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 
 from railfrost.api.lambda_handler import _build_scenario_context_and_route
 from railfrost.domain.constants import DATASET_VERSION, ENGINE_BUNDLE_VERSION
@@ -23,6 +24,7 @@ from railfrost.schemas.scenario import validate_opaque_id
 
 MAX_BODY_BYTES = 65536
 OPAQUE_SUB_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+logger = logging.getLogger(__name__)
 
 
 def _response(status: int, payload: dict[str, Any]) -> dict[str, Any]:
@@ -45,6 +47,8 @@ def _claims(event: Mapping[str, Any]) -> dict[str, Any]:
         groups = []
     if "judge" not in groups:
         raise ValueError("JUDGE_GROUP_REQUIRED")
+    if claims.get("token_use") != "id":
+        raise ValueError("JUDGE_ID_TOKEN_REQUIRED")
     audience = claims.get("aud") or claims.get("client_id")
     expected = os.environ["RAILFROST_JUDGE_CLIENT_ID"].strip()
     if not audience or audience != expected:
@@ -59,7 +63,10 @@ def _parse_body(event: Mapping[str, Any]) -> dict[str, Any]:
     body = event.get("body")
     if not isinstance(body, str):
         return {}
-    raw = base64.b64decode(body).decode("utf-8") if event.get("isBase64Encoded") else body.encode("utf-8")
+    if event.get("isBase64Encoded"):
+        raw = base64.b64decode(body, validate=True)
+    else:
+        raw = body.encode("utf-8")
     if len(raw) > MAX_BODY_BYTES:
         raise ValueError("JUDGE_PAYLOAD_TOO_LARGE")
     payload = json.loads(raw.decode("utf-8"))
@@ -72,7 +79,9 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
     try:
         claims = _claims(event)
         sub = str(claims["sub"])
-        method = str(event.get("requestContext", {}).get("http", {}).get("method") or "").upper()
+        request_context = event.get("requestContext")
+        http_context = request_context.get("http") if isinstance(request_context, Mapping) else {}
+        method = str(http_context.get("method") or "").upper()
         path = str(event.get("rawPath") or "").rstrip("/") or "/"
         repo = JudgeRepository(
             os.environ["RAILFROST_JUDGE_TABLE_NAME"],
@@ -122,33 +131,69 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
                 accepted = repo.get_scenario(sub, prior["scenario_id"])
                 if not accepted:
                     raise ValueError("JUDGE_SCENARIO_NOT_FOUND")
+                if accepted.get("state") == "FAILED":
+                    raise ValueError("JUDGE_IDEMPOTENCY_PRIOR_FAILED")
                 return _response(202, {
                     "scenario_id": prior["scenario_id"],
                     "state": accepted["state"],
                     "idempotent_replay": True,
                 })
-            meta = repo.create_scenario(
-                owner_sub=sub,
-                scenario_id=scenario_id,
-                event_id=event_id,
-                idem_key=idem,
-                input_hash=scenario_context.input_hash,
-                context=scenario_context.to_dict(),
-                route={"origin_node_id": origin_node, "destination_node_id": destination_node},
-                now=now,
-            )
+            try:
+                meta = repo.create_scenario(
+                    owner_sub=sub,
+                    scenario_id=scenario_id,
+                    event_id=event_id,
+                    idem_key=idem,
+                    input_hash=scenario_context.input_hash,
+                    context=scenario_context.to_dict(),
+                    route={"origin_node_id": origin_node, "destination_node_id": destination_node},
+                    now=now,
+                )
+            except ValueError as exc:
+                if str(exc) != "JUDGE_IDEMPOTENT_REPLAY":
+                    raise
+                prior = repo.get_idempotency(sub, idem)
+                accepted = repo.get_scenario(sub, prior["scenario_id"]) if prior else None
+                if not accepted:
+                    raise ValueError("JUDGE_SCENARIO_NOT_FOUND") from exc
+                if accepted.get("state") == "FAILED":
+                    raise ValueError("JUDGE_IDEMPOTENCY_PRIOR_FAILED") from exc
+                return _response(202, {
+                    "scenario_id": prior["scenario_id"],
+                    "state": accepted["state"],
+                    "idempotent_replay": True,
+                })
             event_detail = ScenarioRequestedEvent.from_scenario_context(
                 scenario_context, event_id=event_id
             ).to_dict()
             event_detail["owner_sub"] = sub
-            boto3.client("events", region_name=os.environ.get("AWS_REGION", "ap-south-1")).put_events(
-                Entries=[{
+            try:
+                publish_result = boto3.client(
+                    "events", region_name=os.environ.get("AWS_REGION", "ap-south-1")
+                ).put_events(Entries=[{
                     "Source": "railfrost.judge",
                     "DetailType": "ScenarioRequested",
                     "EventBusName": os.environ["RAILFROST_JUDGE_EVENT_BUS_NAME"],
                     "Detail": json.dumps(event_detail),
-                }]
-            )
+                }])
+            except (BotoCoreError, ClientError) as exc:
+                logger.error("Judge event publication failed", extra={"error_type": type(exc).__name__})
+                repo.fail_scenario(sub, scenario_id, datetime.now(timezone.utc))
+                return _response(503, {
+                    "error": {
+                        "code": "JUDGE_EVENT_PUBLISH_FAILED",
+                        "message": "Judge scenario could not be queued; retry with a new idempotency key.",
+                    }
+                })
+            if publish_result.get("FailedEntryCount", 0):
+                logger.error("EventBridge rejected a Judge event.")
+                repo.fail_scenario(sub, scenario_id, datetime.now(timezone.utc))
+                return _response(503, {
+                    "error": {
+                        "code": "JUDGE_EVENT_PUBLISH_FAILED",
+                        "message": "Judge scenario could not be queued; retry with a new idempotency key.",
+                    }
+                })
             return _response(202, {
                 "scenario_id": meta["scenario_id"],
                 "state": "ACCEPTED",
@@ -197,12 +242,17 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
         return _response(405, {"error": {"code": "METHOD_NOT_ALLOWED", "message": "Method not allowed."}})
     except ValueError as exc:
         code = str(exc)
-        status = 401 if code in {"Unauthenticated", "JUDGE_CLIENT_REQUIRED", "JUDGE_GROUP_REQUIRED"} else 400
+        status = 401 if code in {
+            "Unauthenticated", "JUDGE_CLIENT_REQUIRED", "JUDGE_GROUP_REQUIRED",
+            "JUDGE_ID_TOKEN_REQUIRED",
+        } else 400
         if code in {"JUDGE_SCENARIO_QUOTA_EXCEEDED"}:
             status = 429
         if code in {"JUDGE_SCENARIO_NOT_FOUND", "SCENARIO_NOT_FOUND"}:
             status = 404
-        if code.startswith("JUDGE_") and code not in {"JUDGE_SCENARIO_QUOTA_EXCEEDED"}:
+        if code.startswith("JUDGE_") and code not in {
+            "JUDGE_SCENARIO_QUOTA_EXCEEDED", "JUDGE_ID_TOKEN_REQUIRED",
+        }:
             status = 400
         return _response(status, {"error": {"code": code, "message": code.replace("_", " ").lower()}})
     except Exception:

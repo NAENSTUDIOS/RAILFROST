@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime, timezone
 from typing import Any, Mapping
@@ -12,6 +13,7 @@ from railfrost.judge.repository import JudgeRepository
 from railfrost.repositories.s3_fixtures import S3FixtureRepository
 from railfrost.schemas.scenario import ScenarioContext
 
+logger = logging.getLogger(__name__)
 
 def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
     repo = JudgeRepository(
@@ -23,6 +25,16 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
     records = event.get("Records") or [event]
     for record in records:
         try:
+            dlq_arn = os.environ.get("RAILFROST_JUDGE_DLQ_ARN")
+            if dlq_arn and record.get("eventSourceARN") == dlq_arn:
+                dead_letter = json.loads(record["body"]) if "body" in record else record
+                dead_detail = dead_letter.get("detail") or {}
+                dead_owner = str(dead_detail.get("owner_sub") or "")
+                dead_scenario = str(dead_detail.get("scenario_id") or "")
+                if dead_owner and dead_scenario:
+                    repo.fail_scenario(dead_owner, dead_scenario, datetime.now(timezone.utc))
+                continue
+
             if "body" in record:
                 envelope = json.loads(record["body"])
             else:
@@ -37,6 +49,8 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
             meta = repo.get_scenario(owner_sub, scenario_id)
             if not meta or meta["owner_sub"] != owner_sub:
                 raise ValueError("Judge scenario ownership mismatch.")
+            if meta.get("state") == "COMPLETE":
+                continue
             raw_context = meta["scenario_context"]
             scenario_context = ScenarioContext.from_dict(raw_context)
             s3 = S3FixtureRepository(
@@ -61,20 +75,7 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
                 datetime.now(timezone.utc),
             )
         except Exception as exc:
-            owner_sub = ""
-            scenario_id = ""
-            try:
-                if "body" in record:
-                    failed_envelope = json.loads(record["body"])
-                else:
-                    failed_envelope = record
-                failed_detail = failed_envelope.get("detail") or {}
-                owner_sub = str(failed_detail.get("owner_sub") or "")
-                scenario_id = str(failed_detail.get("scenario_id") or "")
-                if owner_sub and scenario_id:
-                    repo.fail_scenario(owner_sub, scenario_id, datetime.now(timezone.utc))
-            except Exception:
-                pass
+            logger.error("Judge message processing failed", extra={"error_type": type(exc).__name__})
             failures.append({
                 "itemIdentifier": str(record.get("messageId") or record.get("eventID") or ""),
                 "error": type(exc).__name__,

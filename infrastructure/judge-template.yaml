@@ -54,6 +54,7 @@ Resources:
   JudgePostConfirmationRole:
     Type: AWS::IAM::Role
     Properties:
+      RoleName: railfrost-prod-judge-post-confirmation-role
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -70,10 +71,17 @@ Resources:
                 Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource: '*'
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/railfrost-prod-judge-post-confirmation:*
+
+  JudgePostConfirmationLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/railfrost-prod-judge-post-confirmation
+      RetentionInDays: !Ref LogRetentionDays
 
   JudgePostConfirmationFunction:
     Type: AWS::Serverless::Function
+    DependsOn: JudgePostConfirmationLogGroup
     Properties:
       FunctionName: !Sub railfrost-${EnvironmentName}-judge-post-confirmation
       CodeUri: ../backend/src
@@ -168,12 +176,13 @@ Resources:
     Properties:
       QueueName: !Sub railfrost-${EnvironmentName}-judge-dlq
       MessageRetentionPeriod: 604800
+      VisibilityTimeout: 720
 
   JudgeQueue:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub railfrost-${EnvironmentName}-judge-processing
-      VisibilityTimeout: 120
+      VisibilityTimeout: 720
       MessageRetentionPeriod: 604800
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt JudgeDlq.Arn
@@ -182,6 +191,7 @@ Resources:
   JudgeApiExecutionRole:
     Type: AWS::IAM::Role
     Properties:
+      RoleName: railfrost-prod-judge-api-role
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -217,6 +227,7 @@ Resources:
   JudgeWorkerExecutionRole:
     Type: AWS::IAM::Role
     Properties:
+      RoleName: railfrost-prod-judge-worker-role
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -329,11 +340,18 @@ Resources:
         Variables:
           RAILFROST_JUDGE_TABLE_NAME: !Ref JudgeTable
           RAILFROST_FIXTURES_BUCKET: !Ref ExistingFixturesBucketName
+          RAILFROST_JUDGE_DLQ_ARN: !GetAtt JudgeDlq.Arn
       Events:
         JudgeQueueEvent:
           Type: SQS
           Properties:
             Queue: !GetAtt JudgeQueue.Arn
+            BatchSize: 5
+            FunctionResponseTypes: [ReportBatchItemFailures]
+        JudgeDlqEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt JudgeDlq.Arn
             BatchSize: 5
             FunctionResponseTypes: [ReportBatchItemFailures]
 
@@ -366,6 +384,22 @@ Resources:
               Service: events.amazonaws.com
             Action: sqs:SendMessage
             Resource: !GetAtt JudgeQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt JudgeScenarioRule.Arn
+
+  JudgeDlqPolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref JudgeDlq]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt JudgeDlq.Arn
             Condition:
               ArnEquals:
                 aws:SourceArn: !GetAtt JudgeScenarioRule.Arn

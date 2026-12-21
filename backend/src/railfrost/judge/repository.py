@@ -94,7 +94,7 @@ class JudgeRepository:
                 "UpdateExpression": "SET scenarios_today = if_not_exists(scenarios_today, :zero) + :one, expires_at = :ttl",
                 "ConditionExpression": "attribute_not_exists(scenarios_today) OR scenarios_today < :limit",
                 "ExpressionAttributeValues": self._item({
-                    ":zero": zero, ":one": one, ":ttl": expires + 86400,
+                    ":zero": zero, ":one": one, ":ttl": expires,
                     ":limit": daily_limit,
                 }),
             }},
@@ -104,7 +104,7 @@ class JudgeRepository:
                 "UpdateExpression": "SET active_executions = if_not_exists(active_executions, :zero) + :one, expires_at = :ttl",
                 "ConditionExpression": "attribute_not_exists(active_executions) OR active_executions < :limit",
                 "ExpressionAttributeValues": self._item({
-                    ":zero": zero, ":one": one, ":ttl": expires + 86400,
+                    ":zero": zero, ":one": one, ":ttl": expires,
                     ":limit": concurrent_limit,
                 }),
             }},
@@ -114,7 +114,7 @@ class JudgeRepository:
                 "UpdateExpression": "SET scenarios_today = if_not_exists(scenarios_today, :zero) + :one, expires_at = :ttl",
                 "ConditionExpression": "attribute_not_exists(scenarios_today) OR scenarios_today < :limit",
                 "ExpressionAttributeValues": self._item({
-                    ":zero": zero, ":one": one, ":ttl": expires + 86400,
+                    ":zero": zero, ":one": one, ":ttl": expires,
                     ":limit": global_limit,
                 }),
             }},

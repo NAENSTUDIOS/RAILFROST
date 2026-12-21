@@ -34,7 +34,9 @@ The CLI opens `/judge/workspace` in your browser. Register with an email address
 The separate maintainer-only Command Center still requires a valid, temporary one-time access code. Judges may request one privately from the project maintainer when needed, but must **not** run AWS access-code issuance commands or attempt to generate a code themselves.
 
 > [!IMPORTANT]
-> **Deployment status:** The production demo link above is the existing entry point. The public Judge Preview and self-service Judge Workspace implementation are local source additions; the separate `railfrost-judge-prod` SAM template has passed local lint/build but is not deployed or live-verified. AWS deployment requires the `nasir-admin` profile and a controlled CloudFormation change set.
+> **Deployment status:** The production demo link above is the existing entry point. The public Judge Preview and self-service Judge Workspace implementation are source additions; the separate `railfrost-judge-prod` SAM template is not deployed or live-verified. Deployment uses the plan-first GitHub Actions OIDC workflow and requires the OIDC role, repository variables, and protected `production` environment described in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+
+> **GitHub Actions deployment:** The OIDC workflow’s default run only creates an unexecuted Judge change set. AWS OIDC setup, protected production environment, required repository variables, review, execution, and Amplify publication are documented in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 > **Synthetic Data & Non-Railway Notice:** Corridor stations (`DEMO-STN-01`–`06`), train services (`DEMO-SVC-101`, `201`, `901`), capacities, and occupancy baselines in [`datasets/demo-corridor-v1/`](datasets/demo-corridor-v1/README.md) are **strictly synthetic (`DEMO_DATA` / `SIMULATED`)**. RAILFROST is **not** affiliated with Indian Railways, NTES, or CRIS, and never emits signalling, dispatch, speed, or platform-allocation commands.
 
 ---
