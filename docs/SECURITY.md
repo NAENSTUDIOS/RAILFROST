@@ -32,7 +32,7 @@ This document consolidates the security design verified locally across [`infrast
 - Judge records, results, history, and quota/idempotency state use seven-day DynamoDB TTL. Existing operator CUSTOM_AUTH, passenger SRP, and passenger-owned records remain separate.
 - `/judge` is a static precomputed synthetic preview; it makes no API/AWS calls and never creates an operator session. `/judge/workspace` uses only the separate Judge identity. The Judge additions are locally implemented and are not live-verified or deployed without Founder approval.
 
-> **Deployment blocker:** The current SAM template wires Judge routes to `CommandFunction`/`CommandExecutionRole` and places Judge records in the shared application table. This does not satisfy the required dedicated Judge IAM role and isolated storage boundary. Do not deploy the current integrated template for Judge access; complete and review an isolated Judge API/data/worker stack first.
+> **Deployment status:** The separate `infrastructure/judge-template.yaml` defines a dedicated Judge stack with its own Cognito pool/client/group, API Gateway, API/Worker/PostConfirmation roles, DynamoDB table, EventBridge bus, SQS queue and DLQ. The template passes SAM lint and build locally. It has not been deployed or live-verified, and the `nasir-admin` AWS profile is absent from this session.
 
 ## 2. API Edge, CORS & Log Privacy Controls
 

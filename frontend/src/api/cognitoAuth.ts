@@ -105,8 +105,16 @@ export function readPassengerCognitoConfigFromEnv(): CognitoClientConfig {
 
 export function readJudgeCognitoConfigFromEnv(): CognitoClientConfig {
   return {
-    userPoolId: (import.meta.env.VITE_RAILFROST_JUDGE_COGNITO_USER_POOL_ID ?? "").trim(),
-    clientId: (import.meta.env.VITE_RAILFROST_JUDGE_COGNITO_CLIENT_ID ?? "").trim(),
+    userPoolId: (
+      import.meta.env.VITE_JUDGE_USER_POOL_ID ??
+      import.meta.env.VITE_RAILFROST_JUDGE_COGNITO_USER_POOL_ID ??
+      ""
+    ).trim(),
+    clientId: (
+      import.meta.env.VITE_JUDGE_CLIENT_ID ??
+      import.meta.env.VITE_RAILFROST_JUDGE_COGNITO_CLIENT_ID ??
+      ""
+    ).trim(),
     region: (import.meta.env.VITE_RAILFROST_AWS_REGION ?? "ap-south-1").trim() || "ap-south-1",
   };
 }
@@ -466,7 +474,11 @@ export class CognitoJudgeAuthClient {
 
     constructor(
       config: CognitoClientConfig = readJudgeCognitoConfigFromEnv(),
-      apiBaseUrl = (import.meta.env.VITE_RAILFROST_JUDGE_API_BASE_URL ?? "").trim()
+      apiBaseUrl = (
+        import.meta.env.VITE_JUDGE_API_URL ??
+        import.meta.env.VITE_RAILFROST_JUDGE_API_BASE_URL ??
+        ""
+      ).trim()
     ) {
       this.config = config;
       this.apiBaseUrl = apiBaseUrl.replace(/\/+$/, "");

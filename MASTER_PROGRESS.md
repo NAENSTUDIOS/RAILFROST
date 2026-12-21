@@ -13,6 +13,8 @@ This ledger tracks every subsystem using strictly defined engineering status sta
 
 > **Judge Workspace status (2026-12-20):** Public `/judge` preview and authenticated `/judge/workspace` source are implemented and locally tested. Backend suite: 226 passed; frontend suite: 35 passed; frontend typecheck and Vite production build passed. They are **NOT DEPLOYED** and **NOT AWS-VERIFIED**. Current template routes Judge requests through the shared Command Lambda/role and shared state table, so it does not yet satisfy the requested isolated Judge IAM/data boundary. Deployment is blocked pending a separate Judge API/data/worker stack and authorized AWS/SAM tooling/profile in the deployment session.
 
+> **Judge Workspace isolated architecture update (2026-12-21):** The separate `infrastructure/judge-template.yaml` SAM application is implemented, separately named as `railfrost-judge-prod`, and builds successfully. It defines dedicated Cognito Judge pool/client/group/PostConfirmation trigger, Judge HTTP API/authorizer, Judge API and Worker Lambdas, Judge DynamoDB table, Judge EventBridge bus/SQS/DLQ, and dedicated least-privilege roles. Backend suite: 228 passed; frontend suite: 35 passed. SAM lint and build pass in this session. Live AWS deployment and Amplify publication remain blocked because the authenticated `nasir-admin` AWS profile is absent. Stage 3 is `Completed — waived by founder; not technically audited`.
+
 ---
 
 ## Subsystem Readiness Matrix

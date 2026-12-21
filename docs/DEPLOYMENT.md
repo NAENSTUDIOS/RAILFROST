@@ -5,9 +5,15 @@
 
 ## Judge Workspace Deployment Status
 
-The Judge Workspace implementation is locally tested but has not been deployed or verified against AWS. Do **not** deploy the current `infrastructure/template.yaml` to `railfrost-demo` to enable Judge access: its Judge routes share `CommandFunction` and `CommandExecutionRole`, and Judge scenario/result records share the existing state table. That does not meet the required IAM and data isolation boundary.
+The Judge Workspace implementation is locally tested but has not been deployed or verified against AWS. Do **not** add Judge isolation to `railfrost-demo` by modifying the existing integrated template. Deploy `infrastructure/judge-template.yaml` only as the separate `railfrost-judge-prod` stack.
 
-Before any Judge deployment, create and review a separate Judge stack with its own API Lambda execution role and Judge-owned storage/processing boundary, explicitly scoped read-only access to the approved synthetic fixture bucket, dedicated Cognito resources, and API routes. Reuse shared resources only through explicit, least-privilege references. Then inspect a CloudFormation change set to confirm it creates only Judge resources and cannot replace or remove existing Passenger or Operator resources. Do not claim production availability until deployment and live end-to-end verification are complete.
+```powershell
+sam validate --lint --template-file infrastructure/judge-template.yaml
+sam build --template-file infrastructure/judge-template.yaml
+sam deploy --template-file .aws-sam/build/template.yaml --region ap-south-1 --profile nasir-admin --stack-name railfrost-judge-prod --resolve-s3 --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset --parameter-overrides ExistingFixturesBucketName=<existing-private-fixtures-bucket> AllowedCorsOrigin=https://production.d30gviqwdgrf16.amplifyapp.com
+```
+
+Inspect and deploy the change set only after confirming it creates only dedicated Judge resources and cannot replace or remove existing Passenger or Operator resources. Do not claim production availability until deployment and live end-to-end verification are complete.
 
 The Judge CLI (`scripts/request_judge_access.py`) only opens `/judge/workspace` in a browser; it does not issue credentials or access AWS. The route requires the Judge deployment and Amplify SPA fallback to be published first.
 

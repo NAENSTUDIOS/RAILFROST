@@ -1,0 +1,391 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  RAILFROST isolated Judge Workspace resources. This template does not modify railfrost-demo.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: prod
+    AllowedValues: [prod]
+  ExistingFixturesBucketName:
+    Type: String
+    Description: Existing private railfrost-demo fixtures bucket name; no bucket contents are modified.
+  AllowedCorsOrigin:
+    Type: String
+    Default: https://production.d30gviqwdgrf16.amplifyapp.com
+  DatasetVersion:
+    Type: String
+    Default: demo-corridor-v1
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    AllowedValues: [7]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    Timeout: 20
+    MemorySize: 256
+
+Resources:
+  JudgeTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub railfrost-${EnvironmentName}-judge-state
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  JudgePostConfirmationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: JudgePostConfirmationLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: '*'
+
+  JudgePostConfirmationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub railfrost-${EnvironmentName}-judge-post-confirmation
+      CodeUri: ../backend/src
+      Handler: railfrost.auth.cognito_triggers.judge_post_confirmation_handler
+      Role: !GetAtt JudgePostConfirmationRole.Arn
+
+  JudgeUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub railfrost-${EnvironmentName}-judges
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+      LambdaConfig:
+        PostConfirmation: !GetAtt JudgePostConfirmationFunction.Arn
+
+  JudgePostConfirmationPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      Roles: [!Ref JudgePostConfirmationRole]
+      PolicyName: JudgeGroupScope
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: cognito-idp:AdminAddUserToGroup
+            Resource: !GetAtt JudgeUserPool.Arn
+
+  JudgePostConfirmationPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt JudgePostConfirmationFunction.Arn
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt JudgeUserPool.Arn
+
+  JudgeUserPoolGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: judge
+      UserPoolId: !Ref JudgeUserPool
+      Description: Restricted synthetic Judge Workspace role.
+
+  JudgeUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub railfrost-${EnvironmentName}-judge-spa
+      UserPoolId: !Ref JudgeUserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      SupportedIdentityProviders: [COGNITO]
+
+  JudgeHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: '$default'
+      CorsConfiguration:
+        AllowOrigins: [!Ref AllowedCorsOrigin]
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [Content-Type, Authorization, Idempotency-Key]
+        MaxAge: 300
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      Auth:
+        Authorizers:
+          JudgeJwtAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${JudgeUserPool}
+              audience:
+                - !Ref JudgeUserPoolClient
+
+  JudgeEventBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub railfrost-${EnvironmentName}-judge-events
+
+  JudgeDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub railfrost-${EnvironmentName}-judge-dlq
+      MessageRetentionPeriod: 604800
+
+  JudgeQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub railfrost-${EnvironmentName}-judge-processing
+      VisibilityTimeout: 120
+      MessageRetentionPeriod: 604800
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt JudgeDlq.Arn
+        maxReceiveCount: 5
+
+  JudgeApiExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: JudgeApiLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/railfrost-${EnvironmentName}-judge-api:*
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:TransactWriteItems
+                Resource: !GetAtt JudgeTable.Arn
+              - Effect: Allow
+                Action: events:PutEvents
+                Resource: !GetAtt JudgeEventBus.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${ExistingFixturesBucketName}/${DatasetVersion}/*
+
+  JudgeWorkerExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: JudgeWorkerLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/railfrost-${EnvironmentName}-judge-worker:*
+              - Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:ChangeMessageVisibility
+                  - sqs:GetQueueAttributes
+                Resource:
+                  - !GetAtt JudgeQueue.Arn
+                  - !GetAtt JudgeDlq.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:TransactWriteItems
+                Resource: !GetAtt JudgeTable.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${ExistingFixturesBucketName}/${DatasetVersion}/*
+
+  JudgeApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/railfrost-prod-judge-api
+      RetentionInDays: 7
+
+  JudgeApiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: JudgeApiLogGroup
+    Properties:
+      FunctionName: railfrost-prod-judge-api
+      CodeUri: ../backend/src
+      Handler: railfrost.judge.api.lambda_handler
+      Role: !GetAtt JudgeApiExecutionRole.Arn
+      Environment:
+        Variables:
+          RAILFROST_JUDGE_TABLE_NAME: !Ref JudgeTable
+          RAILFROST_JUDGE_EVENT_BUS_NAME: !Ref JudgeEventBus
+          RAILFROST_JUDGE_CLIENT_ID: !Ref JudgeUserPoolClient
+          RAILFROST_FIXTURES_BUCKET: !Ref ExistingFixturesBucketName
+          RAILFROST_DATASET_VERSION: !Ref DatasetVersion
+      Events:
+        CreateJudgeScenario:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref JudgeHttpApi
+            Path: /v1/judge/scenarios
+            Method: POST
+            Auth:
+              Authorizer: JudgeJwtAuthorizer
+        ListJudgeScenarios:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref JudgeHttpApi
+            Path: /v1/judge/scenarios
+            Method: GET
+            Auth:
+              Authorizer: JudgeJwtAuthorizer
+        GetJudgeScenario:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref JudgeHttpApi
+            Path: /v1/judge/scenarios/{scenarioId}
+            Method: GET
+            Auth:
+              Authorizer: JudgeJwtAuthorizer
+        GetJudgeScenarioResults:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref JudgeHttpApi
+            Path: /v1/judge/scenarios/{scenarioId}/results
+            Method: GET
+            Auth:
+              Authorizer: JudgeJwtAuthorizer
+
+  JudgeWorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/railfrost-prod-judge-worker
+      RetentionInDays: 7
+
+  JudgeWorkerFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: JudgeWorkerLogGroup
+    Properties:
+      FunctionName: railfrost-prod-judge-worker
+      CodeUri: ../backend/src
+      Handler: railfrost.judge.worker.lambda_handler
+      Role: !GetAtt JudgeWorkerExecutionRole.Arn
+      Timeout: 120
+      Environment:
+        Variables:
+          RAILFROST_JUDGE_TABLE_NAME: !Ref JudgeTable
+          RAILFROST_FIXTURES_BUCKET: !Ref ExistingFixturesBucketName
+      Events:
+        JudgeQueueEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt JudgeQueue.Arn
+            BatchSize: 5
+            FunctionResponseTypes: [ReportBatchItemFailures]
+
+  JudgeScenarioRule:
+    Type: AWS::Events::Rule
+    Properties:
+      EventBusName: !Ref JudgeEventBus
+      Name: railfrost-prod-judge-scenario-requested
+      EventPattern:
+        source: [railfrost.judge]
+        detail-type: [ScenarioRequested]
+      Targets:
+        - Arn: !GetAtt JudgeQueue.Arn
+          Id: JudgeQueueTarget
+          RetryPolicy:
+            MaximumRetryAttempts: 3
+            MaximumEventAgeInSeconds: 3600
+          DeadLetterConfig:
+            Arn: !GetAtt JudgeDlq.Arn
+
+  JudgeQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref JudgeQueue]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt JudgeQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt JudgeScenarioRule.Arn
+
+Outputs:
+  JudgeUserPoolId:
+    Value: !Ref JudgeUserPool
+  JudgeUserPoolClientId:
+    Value: !Ref JudgeUserPoolClient
+  JudgeApiEndpoint:
+    Value: !Sub https://${JudgeHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  JudgeEventBusName:
+    Value: !Ref JudgeEventBus
+  JudgeQueueName:
+    Value: !GetAtt JudgeQueue.QueueName
+  JudgeDlqName:
+    Value: !GetAtt JudgeDlq.QueueName
+  JudgeDynamoTableName:
+    Value: !Ref JudgeTable
+  JudgeApiFunctionName:
+    Value: !Ref JudgeApiFunction
+  JudgeWorkerFunctionName:
+    Value: !Ref JudgeWorkerFunction

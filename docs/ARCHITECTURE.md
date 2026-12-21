@@ -1,6 +1,6 @@
 # System Architecture — RAILFROST
 
-> **Deployment status:** The Judge Preview and Judge Workspace are implemented and locally tested, but not deployed or live-verified. The current SAM template still routes Judge requests through the shared Command Lambda execution role and shared state table. This does not meet the intended isolated Judge execution/data boundary; do not deploy the current template to the production stack. An isolated Judge stack and dedicated data/compute permissions are required first.
+> **Deployment status:** The public preview and Judge Workspace are implemented and locally tested. The original integrated template is not the deployment path for Judge isolation. Use the separate `infrastructure/judge-template.yaml` SAM application for `railfrost-judge-prod`; it defines Judge-only Cognito, API, IAM, DynamoDB, EventBridge, SQS/DLQ and Worker resources. It is built/linted locally but not deployed or live-verified.
 
 ## 1. User entry points and trust boundaries
 
