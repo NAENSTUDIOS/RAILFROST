@@ -84,6 +84,26 @@ class InMemoryDynamoDBClient:
                 return True
             exp = existing.get("expires_at")
             return exp is not None and self._num(exp) < self._num(attr_vals[":now"])
+        if cond_expr in {
+            "attribute_not_exists(scenarios_today) OR scenarios_today < :limit",
+            "attribute_not_exists(active_executions) OR active_executions < :limit",
+        }:
+            attribute = "scenarios_today" if "scenarios_today" in cond_expr else "active_executions"
+            return existing is None or attribute not in existing or self._num(
+                existing[attribute]
+            ) < self._num(attr_vals[":limit"])
+        if cond_expr == "judge_active = :true AND owner_sub = :sub":
+            return (
+                existing is not None
+                and existing.get("judge_active") == attr_vals[":true"]
+                and existing.get("owner_sub") == attr_vals[":sub"]
+            )
+        if cond_expr == "active_executions >= :one":
+            return (
+                existing is not None
+                and self._num(existing.get("active_executions", {"N": "0"}))
+                >= self._num(attr_vals[":one"])
+            )
         if cond_expr == "attribute_not_exists(PK) OR input_hash = :ihash":
             if existing is None:
                 return True
@@ -431,6 +451,17 @@ class InMemoryDynamoDBClient:
                         cur_num = self._num(target.get(base_attr, {"N": "0"}))
                         target[attr_name] = {"N": str(cur_num + delta_val)}
                     else:
+                        arith_sub_match = re.match(
+                            r"^([A-Za-z0-9_#]+)\s*-\s*(:[A-Za-z0-9_]+)$", rhs
+                        )
+                        if arith_sub_match:
+                            base_attr = attr_names.get(
+                                arith_sub_match.group(1), arith_sub_match.group(1)
+                            )
+                            delta_val = self._num(attr_vals[arith_sub_match.group(2)])
+                            cur_num = self._num(target.get(base_attr, {"N": "0"}))
+                            target[attr_name] = {"N": str(cur_num - delta_val)}
+                            continue
                         val_copy = copy.deepcopy(attr_vals[rhs])
                         if "." in attr_name:
                             parent, child = attr_name.split(".", 1)
@@ -546,6 +577,11 @@ class InMemoryDynamoDBClient:
             for (item_pk, _), item in self.items.items()
             if item_pk == pk
         ]
+        if "begins_with(SK, :prefix)" in str(kwargs.get("KeyConditionExpression", "")):
+            prefix = kwargs["ExpressionAttributeValues"][":prefix"]["S"]
+            matching = [
+                item for item in matching if item["SK"]["S"].startswith(prefix)
+            ]
         reverse = not kwargs.get("ScanIndexForward", True)
         matching.sort(key=lambda item: item["SK"]["S"], reverse=reverse)
         limit = kwargs.get("Limit")

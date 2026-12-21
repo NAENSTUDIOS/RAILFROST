@@ -218,6 +218,9 @@ export function CognitoAuthCard({
               >
                 {isSigningIn ? "Verifying Access Code..." : "Unlock Command Center"}
               </button>
+              <a className="rf-btn" href="/judge">
+                Explore as Judge — Read Only
+              </a>
               {extraUnauthActions}
             </div>
           </form>

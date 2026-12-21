@@ -48,6 +48,12 @@ from railfrost.domain.constants import (
     MAX_DAILY_SIMULATION_RUNS,
     MAX_DAILY_SIMULATION_RUNS_CEILING,
     MAX_HTTP_PAYLOAD_BYTES,
+    MAX_GLOBAL_JUDGE_SCENARIOS_PER_DAY,
+    MAX_GLOBAL_JUDGE_SCENARIOS_PER_DAY_CEILING,
+    MAX_JUDGE_CONCURRENT_EXECUTIONS,
+    MAX_JUDGE_CONCURRENT_EXECUTIONS_CEILING,
+    MAX_JUDGE_SCENARIOS_PER_DAY,
+    MAX_JUDGE_SCENARIOS_PER_DAY_CEILING,
     MAX_MONTHLY_AI_CALLS,
     MAX_MONTHLY_AI_CALLS_CEILING,
     MAX_MONTHLY_SIMULATION_CYCLES,
@@ -131,6 +137,10 @@ _RE_OPERATOR_SIM_RESUME = re.compile(
 _RE_OPERATOR_SIM_RUN = re.compile(r"^/v1/operator/simulations/(?P<run_id>[^/]+)$")
 _RE_PASSENGER_JOURNEY = re.compile(r"^/v1/passenger/journeys/(?P<journey_id>[^/]+)$")
 _RE_PASSENGER_ITINERARY = re.compile(r"^/v1/passenger/itineraries/(?P<journey_id>[^/]+)$")
+_RE_JUDGE_SCENARIO = re.compile(r"^/v1/judge/scenarios/(?P<scenario_id>[^/]+)$")
+_RE_JUDGE_RESULTS = re.compile(
+    r"^/v1/judge/scenarios/(?P<scenario_id>[^/]+)/results$"
+)
 
 _STATUS_MAP: tuple[tuple[type[RailfrostError], int], ...] = (
     (UnauthorizedError, 401),
@@ -191,6 +201,7 @@ class CommandRuntime:
     expected_operator_username: str = "railfrost-command-operator"
     expected_operator_client_id: str = "operator-command-client"
     expected_passenger_client_id: str = "passenger-user-client"
+    expected_judge_client_id: str = "judge-workspace-client"
     sim_repo: SimulationRepository | None = None
     dataset_bundle_cache: Any | None = None
     schedule_catalog: GtfsScheduleCatalog | None = None
@@ -201,6 +212,9 @@ class CommandRuntime:
     max_daily_ai_calls: int = MAX_DAILY_AI_CALLS
     max_monthly_sim_cycles: int = MAX_MONTHLY_SIMULATION_CYCLES
     max_monthly_ai_calls: int = MAX_MONTHLY_AI_CALLS
+    max_judge_scenarios_per_day: int = MAX_JUDGE_SCENARIOS_PER_DAY
+    max_global_judge_scenarios_per_day: int = MAX_GLOBAL_JUDGE_SCENARIOS_PER_DAY
+    max_judge_concurrent_executions: int = MAX_JUDGE_CONCURRENT_EXECUTIONS
 
     def get_sim_repo(self) -> SimulationRepository:
         if self.sim_repo is not None:
@@ -265,6 +279,11 @@ class CommandRuntime:
             if "RAILFROST_PASSENGER_CLIENT_ID" in os.environ
             else ("" if in_lambda else "passenger-user-client")
         )
+        expected_judge_client_id = (
+            os.environ["RAILFROST_JUDGE_CLIENT_ID"].strip()
+            if "RAILFROST_JUDGE_CLIENT_ID" in os.environ
+            else ("" if in_lambda else "judge-workspace-client")
+        )
 
         ddb = dynamodb_client or boto3.client("dynamodb", region_name=region_name)
         s3 = s3_client or boto3.client("s3", region_name=region_name)
@@ -304,6 +323,7 @@ class CommandRuntime:
             expected_operator_username=expected_op_username,
             expected_operator_client_id=expected_op_client_id,
             expected_passenger_client_id=expected_pax_client_id,
+            expected_judge_client_id=expected_judge_client_id,
             sim_repo=SimulationRepository(
                 table_name=table_name,
                 dynamodb_client=ddb,
@@ -337,6 +357,21 @@ class CommandRuntime:
                 "RAILFROST_MAX_MONTHLY_AI_CALLS",
                 MAX_MONTHLY_AI_CALLS,
                 ceiling=MAX_MONTHLY_AI_CALLS_CEILING,
+            ),
+            max_judge_scenarios_per_day=_bounded_int_env(
+                "RAILFROST_MAX_JUDGE_SCENARIOS_PER_DAY",
+                MAX_JUDGE_SCENARIOS_PER_DAY,
+                ceiling=MAX_JUDGE_SCENARIOS_PER_DAY_CEILING,
+            ),
+            max_global_judge_scenarios_per_day=_bounded_int_env(
+                "RAILFROST_MAX_GLOBAL_JUDGE_SCENARIOS_PER_DAY",
+                MAX_GLOBAL_JUDGE_SCENARIOS_PER_DAY,
+                ceiling=MAX_GLOBAL_JUDGE_SCENARIOS_PER_DAY_CEILING,
+            ),
+            max_judge_concurrent_executions=_bounded_int_env(
+                "RAILFROST_MAX_JUDGE_CONCURRENT_EXECUTIONS",
+                MAX_JUDGE_CONCURRENT_EXECUTIONS,
+                ceiling=MAX_JUDGE_CONCURRENT_EXECUTIONS_CEILING,
             ),
         )
 
@@ -639,6 +674,32 @@ def _require_passenger_jwt(
     if not passenger_sub:
         raise UnauthorizedError("UNAUTHORIZED", "Cognito passenger subject is missing.")
     return passenger_sub
+
+
+def _require_judge_jwt(
+    event: Mapping[str, Any], runtime: CommandRuntime
+) -> str:
+    """Validate the dedicated Judge authorizer claims and return the owner subject."""
+    claims = _require_authenticated_jwt(event)
+    if "judge" not in _parse_cognito_groups(claims.get("cognito:groups")):
+        raise ForbiddenError(
+            "JUDGE_GROUP_REQUIRED",
+            "Authenticated account does not belong to the 'judge' group.",
+        )
+    expected_client_id = runtime.expected_judge_client_id.strip()
+    if not expected_client_id:
+        raise ForbiddenError(
+            "JUDGE_CLIENT_REQUIRED",
+            "Judge application client ID is not configured.",
+        )
+    _verify_token_client_audience(
+        claims,
+        expected_client_id,
+        error_code="JUDGE_CLIENT_REQUIRED",
+        error_message="Token was not issued for the designated Judge application client.",
+        allow_omitted=False,
+    )
+    return validate_opaque_id(str(claims["sub"]), field_name="judge_sub")
 
 
 def _build_read_provenance(
@@ -1034,9 +1095,66 @@ def _handle_post_scenarios(
     event: Mapping[str, Any],
     headers: Mapping[str, str],
     runtime: CommandRuntime,
+    *,
+    judge_sub: str | None = None,
 ) -> dict[str, Any]:
-    _require_operator_jwt(event, runtime)
+    if judge_sub is None:
+        _require_operator_jwt(event, runtime)
+    else:
+        authenticated_sub = _require_judge_jwt(event, runtime)
+        if authenticated_sub != judge_sub:
+            raise ForbiddenError("JUDGE_OWNER_MISMATCH", "Judge identity is invalid.")
     body = _parse_json_body(event, headers)
+    clean_idem: str | None = None
+    if judge_sub is not None:
+        allowed_judge_fields = {
+            "corridor_id",
+            "occurred_at",
+            "disruption",
+            "include_unknown_fixtures",
+            "passenger_routing_preferences",
+            "origin_node_id",
+            "destination_node_id",
+            "dataset_version",
+            "engine_bundle_version",
+            "data_mode",
+        }
+        unknown_fields = set(body) - allowed_judge_fields
+        if unknown_fields:
+            raise ContractValidationError(
+                "UNEXPECTED_JUDGE_SCENARIO_FIELD",
+                f"Unsupported judge scenario fields: {sorted(unknown_fields)}.",
+            )
+        if body.get("data_mode", DataMode.SIMULATED.value) != DataMode.SIMULATED.value:
+            raise ContractValidationError(
+                "JUDGE_SYNTHETIC_DATA_ONLY",
+                "Judge scenarios must use SIMULATED synthetic data.",
+            )
+        if (
+            body.get("dataset_version", runtime.expected_dataset_version)
+            != runtime.expected_dataset_version
+            or body.get("engine_bundle_version", runtime.expected_engine_bundle_version)
+            != runtime.expected_engine_bundle_version
+        ):
+            raise ContractValidationError(
+                "JUDGE_DATASET_VERSION_UNSUPPORTED",
+                "Judge scenarios must use the configured validated synthetic dataset and engine bundle.",
+            )
+        idem_header = headers.get("idempotency-key")
+        if not idem_header or not idem_header.strip():
+            raise ContractValidationError(
+                "IDEMPOTENCY_KEY_REQUIRED",
+                "Judge scenario submissions require an Idempotency-Key header.",
+            )
+        clean_idem = validate_opaque_id(
+            idem_header.strip(), field_name="Idempotency-Key"
+        )
+        body = {
+            **body,
+            "data_mode": DataMode.SIMULATED.value,
+            "dataset_version": runtime.expected_dataset_version,
+            "engine_bundle_version": runtime.expected_engine_bundle_version,
+        }
     now_utc = normalize_utc_iso8601(runtime.now_fn())
     scenario_id = validate_opaque_id(
         runtime.id_factory("scn"), field_name="scenario_id"
@@ -1056,7 +1174,49 @@ def _handle_post_scenarios(
     )
 
     idempotency_key_header = headers.get("idempotency-key")
-    if idempotency_key_header is not None and idempotency_key_header.strip():
+    if judge_sub is not None and clean_idem is not None:
+        prior = runtime.repo.get_judge_api_idempotency(
+            judge_sub, clean_idem, now_utc=now_utc
+        )
+        if prior is not None:
+            if prior.get("input_hash") != context.input_hash:
+                raise IdempotencyConflictError(
+                    "JUDGE_IDEMPOTENCY_KEY_CONFLICT",
+                    "Idempotency-Key was already used for different judge scenario inputs.",
+                )
+            prior_meta = runtime.repo.get_scenario_record(str(prior["scenario_id"]))
+            if prior_meta.get("owner_sub") != judge_sub or prior_meta.get("owner_role") != "JUDGE":
+                raise ResourceNotFoundError(
+                    "SCENARIO_NOT_FOUND", "Requested judge scenario does not exist."
+                )
+            prior_state = str(prior_meta.get("state", ScenarioLifecycleState.ACCEPTED.value))
+            if prior_state == ScenarioLifecycleState.FAILED.value:
+                raise IdempotencyConflictError(
+                    "JUDGE_IDEMPOTENCY_PRIOR_FAILED",
+                    "This judge submission failed; use a new Idempotency-Key.",
+                )
+            provenance = ProvenanceEnvelope(
+                data_mode=DataMode(str(prior_meta["data_mode"])),
+                dataset_version=str(prior_meta["dataset_version"]),
+                engine_bundle_version=str(prior_meta["engine_bundle_version"]),
+                generated_at=normalize_utc_iso8601(str(prior_meta["updated_at"])),
+                input_hash=str(prior_meta["input_hash"]),
+                freshness_status=FreshnessStatus(str(prior_meta["freshness_status"])),
+                limitations=list(prior_meta.get("limitations") or _DEFAULT_PROVENANCE_LIMITATIONS),
+            )
+            replay = CreateScenarioResponse(
+                scenario_id=str(prior["scenario_id"]),
+                state=ScenarioLifecycleState(prior_state),
+                provenance=provenance,
+            ).to_dict()
+            replay.update(
+                {
+                    "event_id": str(prior["event_id"]),
+                    "idempotent_replay": True,
+                }
+            )
+            return _json_response(202, replay)
+    elif idempotency_key_header is not None and idempotency_key_header.strip():
         clean_idem = validate_opaque_id(
             idempotency_key_header.strip(), field_name="Idempotency-Key"
         )
@@ -1103,6 +1263,17 @@ def _handle_post_scenarios(
         origin_node_id=origin_node_id,
         destination_node_id=destination_node_id,
         now_utc=now_utc,
+        judge_sub=judge_sub,
+        judge_idempotency_key=clean_idem if judge_sub is not None else None,
+        max_judge_scenarios_per_day=(
+            runtime.max_judge_scenarios_per_day if judge_sub is not None else None
+        ),
+        max_global_judge_scenarios_per_day=(
+            runtime.max_global_judge_scenarios_per_day if judge_sub is not None else None
+        ),
+        max_judge_concurrent_executions=(
+            runtime.max_judge_concurrent_executions if judge_sub is not None else None
+        ),
     )
     logger.info(
         "Scenario accepted in DynamoDB",
@@ -1144,6 +1315,8 @@ def _handle_post_scenarios(
                     "failure_reason_code": exc.error_code,
                 },
             )
+        if judge_sub is not None:
+            runtime.repo.release_judge_execution(scenario_id, now_utc=fail_ts)
         logger.error(
             "EventBridge PutEvents rejected scenario event",
             extra={
@@ -1211,10 +1384,62 @@ def _handle_post_scenarios(
     return _json_response(202, resp)
 
 
-def _handle_get_scenario(scenario_id: str, runtime: CommandRuntime) -> dict[str, Any]:
+def _handle_get_judge_scenarios(
+    event: Mapping[str, Any], runtime: CommandRuntime
+) -> dict[str, Any]:
+    judge_sub = _require_judge_jwt(event, runtime)
+    entries = runtime.repo.list_judge_scenarios(judge_sub)
+    quota = runtime.repo.get_judge_quota(judge_sub, normalize_utc_iso8601(runtime.now_fn())[:10])
+    return _json_response(
+        200,
+        {
+            "scenarios": [
+                {
+                    "scenario_id": str(item["scenario_id"]),
+                    "occurred_at": str(item.get("occurred_at") or ""),
+                    "state": str(item.get("state") or ScenarioLifecycleState.ACCEPTED.value),
+                    "freshness_status": str(item.get("freshness_status") or "UNKNOWN"),
+                    "updated_at": str(item.get("updated_at") or ""),
+                }
+                for item in entries
+            ],
+            "quota": {
+                "scenarios_today": quota["scenarios_today"],
+                "scenarios_remaining_today": max(
+                    0, runtime.max_judge_scenarios_per_day - quota["scenarios_today"]
+                ),
+                "active_executions": quota["active_executions"],
+                "max_concurrent_executions": runtime.max_judge_concurrent_executions,
+            },
+        },
+    )
+
+
+def _handle_get_judge_scenario(
+    scenario_id: str,
+    event: Mapping[str, Any],
+    runtime: CommandRuntime,
+) -> dict[str, Any]:
+    judge_sub = _require_judge_jwt(event, runtime)
+    clean_id = validate_opaque_id(scenario_id, field_name="scenarioId")
+    meta = runtime.repo.get_scenario_record(clean_id)
+    if meta.get("owner_role") != "JUDGE" or meta.get("owner_sub") != judge_sub:
+        raise ResourceNotFoundError(
+            "SCENARIO_NOT_FOUND", "Requested judge scenario does not exist."
+        )
+    return _handle_get_scenario(clean_id, runtime, allow_judge=True)
+
+
+def _handle_get_scenario(
+    scenario_id: str, runtime: CommandRuntime, *, allow_judge: bool = False
+) -> dict[str, Any]:
     clean_id = validate_opaque_id(scenario_id, field_name="scenarioId")
     record_bundle = runtime.repo.get_scenario_bundle(clean_id)
     meta = record_bundle["meta"]
+    if meta.get("owner_role") == "JUDGE" and not allow_judge:
+        raise ResourceNotFoundError(
+            "SCENARIO_NOT_FOUND", "Requested scenario does not exist."
+        )
     summary = record_bundle["summary"]
     engines = record_bundle["engines"]
 
@@ -1446,6 +1671,10 @@ def _handle_operator_acknowledge(
         )
 
     meta = runtime.repo.get_scenario_record(clean_id)
+    if meta.get("owner_role") == "JUDGE":
+        raise ResourceNotFoundError(
+            "SCENARIO_NOT_FOUND", "Requested scenario does not exist."
+        )
     now_utc = normalize_utc_iso8601(runtime.now_fn())
     extra: dict[str, Any] = {}
 
@@ -2252,6 +2481,44 @@ def _route_request(
             return _handle_post_scenarios(event, headers, runtime)
         return _error_response(
             405, error_code="METHOD_NOT_ALLOWED", message="Method not allowed for /v1/scenarios."
+        )
+
+    if path == "/v1/judge/scenarios":
+        if method == "POST":
+            judge_sub = _require_judge_jwt(event, runtime)
+            return _handle_post_scenarios(
+                event, headers, runtime, judge_sub=judge_sub
+            )
+        if method == "GET":
+            return _handle_get_judge_scenarios(event, runtime)
+        return _error_response(
+            405,
+            error_code="METHOD_NOT_ALLOWED",
+            message="Method not allowed for judge scenarios.",
+        )
+
+    match_judge_results = _RE_JUDGE_RESULTS.match(path)
+    if match_judge_results:
+        if method == "GET":
+            return _handle_get_judge_scenario(
+                match_judge_results.group("scenario_id"), event, runtime
+            )
+        return _error_response(
+            405,
+            error_code="METHOD_NOT_ALLOWED",
+            message="Method not allowed for judge scenario results.",
+        )
+
+    match_judge_scenario = _RE_JUDGE_SCENARIO.match(path)
+    if match_judge_scenario:
+        if method == "GET":
+            return _handle_get_judge_scenario(
+                match_judge_scenario.group("scenario_id"), event, runtime
+            )
+        return _error_response(
+            405,
+            error_code="METHOD_NOT_ALLOWED",
+            message="Method not allowed for judge scenario.",
         )
 
     match_scn = _RE_SCENARIO.match(path)

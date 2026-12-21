@@ -466,14 +466,22 @@ def _execute_validated_event(
     )
 
     decision = str(bundle.alert_gate.result.get("decision", "UNKNOWN"))
-    notification_summary = _dispatch_canonical_passenger_notifications(
-        runtime,
-        context=context,
-        bundle=bundle,
-        scenario_id=scenario_id,
-        event_id=event_id,
-        completed_at_utc=completed_at_utc,
-    )
+    if meta.get("owner_role") == "JUDGE":
+        notification_summary = {
+            "status": "NOT_APPLICABLE",
+            "reason": "judge_workspace_scenarios_do_not_send_passenger_notifications",
+        }
+    else:
+        notification_summary = _dispatch_canonical_passenger_notifications(
+            runtime,
+            context=context,
+            bundle=bundle,
+            scenario_id=scenario_id,
+            event_id=event_id,
+            completed_at_utc=completed_at_utc,
+        )
+    if meta.get("owner_role") == "JUDGE":
+        runtime.repo.release_judge_execution(scenario_id, now_utc=completed_at_utc)
     logger.info(
         "Worker execution and persistence completed",
         extra={
@@ -792,6 +800,8 @@ def _process_dlq_record(
         eventbridge_failure=eb_metadata or None,
         expected_input_hash=expected_input_hash,
     )
+    if scenario_id is not None:
+        runtime.repo.release_judge_execution(scenario_id, now_utc=now_utc)
     logger.error(
         "DLQ exhausted message observed and archived",
         extra={
@@ -974,6 +984,9 @@ def _process_single_sqs_record(
             event_id=event_id_for_failure,
             reason_code=reason_code,
             now_utc=now_utc,
+        )
+        runtime.repo.release_judge_execution(
+            scenario_id_for_failure, now_utc=now_utc
         )
         raise
 

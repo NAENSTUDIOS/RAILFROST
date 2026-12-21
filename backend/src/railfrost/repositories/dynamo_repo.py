@@ -22,6 +22,7 @@ from railfrost.domain.constants import (
 from railfrost.domain.exceptions import (
     IdempotencyConflictError,
     PersistenceError,
+    QuotaExceededError,
     ResourceNotFoundError,
 )
 from railfrost.provenance.freshness import normalize_utc_iso8601, parse_utc_iso8601
@@ -32,6 +33,12 @@ from railfrost.repositories.dynamo_keys import (
     compute_ttl_epoch,
     dlq_index_key,
     engine_result_key,
+    global_judge_daily_quota_key,
+    judge_active_quota_key,
+    judge_api_idempotency_key,
+    judge_daily_quota_key,
+    judge_partition_key,
+    judge_scenario_index_key,
     scenario_index_key,
     scenario_meta_key,
     scenario_summary_key,
@@ -182,10 +189,36 @@ class DynamoDBScenarioRepository:
         origin_node_id: str,
         destination_node_id: str,
         now_utc: str,
+        judge_sub: str | None = None,
+        judge_idempotency_key: str | None = None,
+        max_judge_scenarios_per_day: int | None = None,
+        max_global_judge_scenarios_per_day: int | None = None,
+        max_judge_concurrent_executions: int | None = None,
     ) -> None:
-        """Persist initial ACCEPTED META item and chronological operator index item."""
+        """Persist an initial scenario, with owner partition and atomic quotas for judges."""
         clean_now = normalize_utc_iso8601(now_utc)
         ttl_epoch = compute_ttl_epoch(clean_now, DYNAMODB_TTL_DAYS)
+        if judge_sub is not None:
+            if (
+                not judge_idempotency_key
+                or not max_judge_scenarios_per_day
+                or not max_global_judge_scenarios_per_day
+                or not max_judge_concurrent_executions
+            ):
+                raise PersistenceError(
+                    "JUDGE_QUOTA_CONFIG_INVALID",
+                    "Judge idempotency and quota limits must be configured.",
+                )
+            clean_judge_sub = judge_partition_key(judge_sub)["PK"].removeprefix("JUDGE#")
+            idem_key = judge_api_idempotency_key(clean_judge_sub, judge_idempotency_key)
+            daily_key = judge_daily_quota_key(clean_judge_sub, clean_now[:10])
+            active_key = judge_active_quota_key(clean_judge_sub)
+            global_key = global_judge_daily_quota_key(clean_now[:10])
+            quota_ttl = compute_ttl_epoch(clean_now, DYNAMODB_TTL_DAYS + 1)
+
+        else:
+            clean_judge_sub = ""
+
         meta_item = {
             **scenario_meta_key(context.scenario_id),
             "entity_type": "SCENARIO_META",
@@ -233,6 +266,14 @@ class DynamoDBScenarioRepository:
             "updated_at": clean_now,
             "expires_at": ttl_epoch,
         }
+        if clean_judge_sub:
+            meta_item.update(
+                {
+                    "owner_role": "JUDGE",
+                    "owner_sub": clean_judge_sub,
+                    "judge_active": True,
+                }
+            )
         index_item = {
             **scenario_index_key(context.occurred_at, context.scenario_id),
             "entity_type": "SCENARIO_INDEX",
@@ -249,6 +290,124 @@ class DynamoDBScenarioRepository:
             "expires_at": ttl_epoch,
         }
         try:
+            if clean_judge_sub:
+                judge_index = {
+                    **judge_scenario_index_key(
+                        clean_judge_sub, context.occurred_at, context.scenario_id
+                    ),
+                    "entity_type": "JUDGE_SCENARIO_INDEX",
+                    "scenario_id": context.scenario_id,
+                    "occurred_at": context.occurred_at,
+                    "state": ScenarioLifecycleState.ACCEPTED.value,
+                    "freshness_status": context.overall_freshness_status.value,
+                    "updated_at": clean_now,
+                    "expires_at": ttl_epoch,
+                }
+                idempotency_item = {
+                    **idem_key,
+                    "entity_type": "JUDGE_API_IDEMPOTENCY",
+                    "scenario_id": context.scenario_id,
+                    "event_id": event_id,
+                    "input_hash": context.input_hash,
+                    "created_at": clean_now,
+                    "expires_at": ttl_epoch,
+                }
+                zero = self._serializer.serialize(0)
+                one = self._serializer.serialize(1)
+                now_epoch = int(parse_utc_iso8601(clean_now).timestamp())
+                self.client.transact_write_items(
+                    TransactItems=[
+                        {
+                            "Put": {
+                                "TableName": self.table_name,
+                                "Item": self._serialize_item(meta_item),
+                                "ConditionExpression": "attribute_not_exists(PK)",
+                            }
+                        },
+                        {
+                            "Put": {
+                                "TableName": self.table_name,
+                                "Item": self._serialize_item(judge_index),
+                                "ConditionExpression": "attribute_not_exists(PK)",
+                            }
+                        },
+                        {
+                            "Put": {
+                                "TableName": self.table_name,
+                                "Item": self._serialize_item(idempotency_item),
+                                "ConditionExpression": "attribute_not_exists(PK) OR expires_at < :now",
+                                "ExpressionAttributeValues": {
+                                    ":now": self._serializer.serialize(now_epoch)
+                                },
+                            }
+                        },
+                        {
+                            "Update": {
+                                "TableName": self.table_name,
+                                "Key": self._serialize_key(daily_key),
+                                "UpdateExpression": (
+                                    "SET scenarios_today = if_not_exists(scenarios_today, :zero) + :one, "
+                                    "expires_at = :ttl"
+                                ),
+                                "ConditionExpression": (
+                                    "attribute_not_exists(scenarios_today) OR scenarios_today < :limit"
+                                ),
+                                "ExpressionAttributeValues": {
+                                    ":zero": zero,
+                                    ":one": one,
+                                    ":ttl": self._serializer.serialize(quota_ttl),
+                                    ":limit": self._serializer.serialize(
+                                        max_judge_scenarios_per_day
+                                    ),
+                                },
+                            }
+                        },
+                        {
+                            "Update": {
+                                "TableName": self.table_name,
+                                "Key": self._serialize_key(global_key),
+                                "UpdateExpression": (
+                                    "SET scenarios_today = if_not_exists(scenarios_today, :zero) + :one, "
+                                    "expires_at = :ttl"
+                                ),
+                                "ConditionExpression": (
+                                    "attribute_not_exists(scenarios_today) OR scenarios_today < :limit"
+                                ),
+                                "ExpressionAttributeValues": {
+                                    ":zero": zero,
+                                    ":one": one,
+                                    ":ttl": self._serializer.serialize(quota_ttl),
+                                    ":limit": self._serializer.serialize(
+                                        max_global_judge_scenarios_per_day
+                                    ),
+                                },
+                            }
+                        },
+                        {
+                            "Update": {
+                                "TableName": self.table_name,
+                                "Key": self._serialize_key(active_key),
+                                "UpdateExpression": (
+                                    "SET active_executions = if_not_exists(active_executions, :zero) + :one, "
+                                    "expires_at = :ttl"
+                                ),
+                                "ConditionExpression": (
+                                    "attribute_not_exists(active_executions) OR active_executions < :limit"
+                                ),
+                                "ExpressionAttributeValues": {
+                                    ":zero": zero,
+                                    ":one": one,
+                                    ":ttl": self._serializer.serialize(quota_ttl),
+                                    ":limit": self._serializer.serialize(
+                                        max_judge_concurrent_executions
+                                    ),
+                                },
+                            }
+                        },
+                    ]
+                )
+                return
+
             self.client.put_item(
                 TableName=self.table_name,
                 Item=self._serialize_item(meta_item),
@@ -258,11 +417,186 @@ class DynamoDBScenarioRepository:
                 TableName=self.table_name,
                 Item=self._serialize_item(index_item),
             )
-        except (ClientError, BotoCoreError) as exc:
+        except ClientError as exc:
+            if clean_judge_sub and exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+                prior = self.get_judge_api_idempotency(
+                    clean_judge_sub,
+                    judge_idempotency_key or "",
+                    now_utc=clean_now,
+                )
+                if prior is not None:
+                    if prior.get("input_hash") != context.input_hash:
+                        raise IdempotencyConflictError(
+                            "JUDGE_IDEMPOTENCY_KEY_CONFLICT",
+                            "Idempotency-Key was already used for different judge scenario inputs.",
+                        ) from exc
+                    raise IdempotencyConflictError(
+                        "JUDGE_IDEMPOTENT_REPLAY",
+                        "This judge scenario request was already accepted.",
+                    ) from exc
+                quota = self.get_judge_quota(clean_judge_sub, clean_now[:10])
+                if (
+                    quota["scenarios_today"] >= max_judge_scenarios_per_day
+                    or quota["active_executions"] >= max_judge_concurrent_executions
+                    or quota["global_scenarios_today"] >= max_global_judge_scenarios_per_day
+                ):
+                    raise QuotaExceededError(
+                        "JUDGE_SCENARIO_QUOTA_EXCEEDED",
+                        "Judge scenario quota or concurrent execution limit has been reached.",
+                    ) from exc
             raise PersistenceError(
                 "DYNAMODB_CREATE_FAILED",
                 "Failed to persist initial scenario metadata.",
             ) from exc
+        except BotoCoreError as exc:
+            raise PersistenceError(
+                "DYNAMODB_CREATE_FAILED",
+                "Failed to persist initial scenario metadata.",
+            ) from exc
+
+    def get_judge_api_idempotency(
+        self, judge_sub: str, client_key: str, *, now_utc: str | None = None
+    ) -> dict[str, Any] | None:
+        """Retrieve an idempotency record from a single judge's partition."""
+        key = judge_api_idempotency_key(judge_sub, client_key)
+        try:
+            resp = self.client.get_item(
+                TableName=self.table_name,
+                Key=self._serialize_key(key),
+                ConsistentRead=True,
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise PersistenceError(
+                "DYNAMODB_READ_FAILED",
+                "Failed to retrieve judge request idempotency state.",
+            ) from exc
+        raw_item = resp.get("Item")
+        if raw_item is None:
+            return None
+        item = self._deserialize_item(raw_item)
+        if now_utc is not None and int(item.get("expires_at", 0)) < int(
+            parse_utc_iso8601(normalize_utc_iso8601(now_utc)).timestamp()
+        ):
+            return None
+        return item
+
+    def get_judge_quota(self, judge_sub: str, utc_date: str) -> dict[str, int]:
+        """Read judge-only quota counters; global usage is kept internal to API handling."""
+        keys = (
+            judge_daily_quota_key(judge_sub, utc_date),
+            judge_active_quota_key(judge_sub),
+            global_judge_daily_quota_key(utc_date),
+        )
+        try:
+            records = [
+                self.client.get_item(
+                    TableName=self.table_name,
+                    Key=self._serialize_key(key),
+                    ConsistentRead=True,
+                ).get("Item")
+                for key in keys
+            ]
+        except (ClientError, BotoCoreError) as exc:
+            raise PersistenceError(
+                "DYNAMODB_READ_FAILED",
+                "Failed to retrieve judge quota state.",
+            ) from exc
+        decoded = [
+            self._deserialize_item(record) if record is not None else {}
+            for record in records
+        ]
+        return {
+            "scenarios_today": int(decoded[0].get("scenarios_today", 0)),
+            "active_executions": int(decoded[1].get("active_executions", 0)),
+            "global_scenarios_today": int(decoded[2].get("scenarios_today", 0)),
+        }
+
+    def release_judge_execution(self, scenario_id: str, *, now_utc: str) -> None:
+        """Release one judge concurrency slot exactly once after terminal processing."""
+        meta = self.get_scenario_record(scenario_id)
+        judge_sub = str(meta.get("owner_sub") or "").strip()
+        if meta.get("owner_role") != "JUDGE" or not judge_sub or not meta.get("judge_active"):
+            return
+        clean_now = normalize_utc_iso8601(now_utc)
+        active_key = judge_active_quota_key(judge_sub)
+        try:
+            self.client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Update": {
+                            "TableName": self.table_name,
+                            "Key": self._serialize_key(scenario_meta_key(scenario_id)),
+                            "UpdateExpression": "SET judge_active = :false",
+                            "ConditionExpression": "judge_active = :true AND owner_sub = :sub",
+                            "ExpressionAttributeValues": {
+                                ":false": self._serializer.serialize(False),
+                                ":true": self._serializer.serialize(True),
+                                ":sub": self._serializer.serialize(judge_sub),
+                            },
+                        }
+                    },
+                    {
+                        "Update": {
+                            "TableName": self.table_name,
+                            "Key": self._serialize_key(active_key),
+                            "UpdateExpression": (
+                                "SET active_executions = active_executions - :one, "
+                                "expires_at = :ttl"
+                            ),
+                            "ConditionExpression": "active_executions >= :one",
+                            "ExpressionAttributeValues": {
+                                ":one": self._serializer.serialize(1),
+                                ":ttl": self._serializer.serialize(
+                                    compute_ttl_epoch(clean_now, DYNAMODB_TTL_DAYS + 1)
+                                ),
+                            },
+                        }
+                    },
+                ]
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+                current = self.get_scenario_record(scenario_id)
+                if not current.get("judge_active"):
+                    return
+            raise PersistenceError(
+                "JUDGE_QUOTA_RELEASE_FAILED",
+                "Failed to release judge concurrent execution quota.",
+            ) from exc
+        except BotoCoreError as exc:
+            raise PersistenceError(
+                "JUDGE_QUOTA_RELEASE_FAILED",
+                "Failed to release judge concurrent execution quota.",
+            ) from exc
+
+    def list_judge_scenarios(
+        self, judge_sub: str, *, limit: int = 25
+    ) -> list[dict[str, Any]]:
+        """List only a judge's history through their partition, without a table Scan."""
+        base = judge_partition_key(judge_sub)
+        bounded_limit = max(1, min(int(limit), 50))
+        try:
+            response = self.client.query(
+                TableName=self.table_name,
+                KeyConditionExpression="PK = :pk AND begins_with(SK, :prefix)",
+                ExpressionAttributeValues={
+                    ":pk": self._serializer.serialize(base["PK"]),
+                    ":prefix": self._serializer.serialize("SCENARIO#"),
+                },
+                ScanIndexForward=False,
+                Limit=bounded_limit,
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise PersistenceError(
+                "DYNAMODB_QUERY_FAILED",
+                "Failed to retrieve judge scenario history.",
+            ) from exc
+        entries = [
+            self._deserialize_item(item)
+            for item in response.get("Items", [])
+            if item.get("entity_type", {}).get("S") == "JUDGE_SCENARIO_INDEX"
+        ]
+        return entries[:bounded_limit]
 
     def update_command_publish_status(
         self,

@@ -1,0 +1,3141 @@
+{
+  "snapshot_kind": "PRECOMPUTED DEMO SNAPSHOT",
+  "snapshot_generated_at": "2026-12-17T03:06:00Z",
+  "data_disclosure": "Synthetic RAILFROST demonstration data. These are local deterministic engine outputs bundled for preview, not live AWS executions.",
+  "dataset_version": "demo-corridor-v1",
+  "engine_bundle_version": "2.0.0",
+  "corridor_id": "DEMO-FOG-CORRIDOR-1",
+  "scenarios": [
+    {
+      "id": "fog-unknown",
+      "label": "Dense fog · transfer at risk · lift/capacity unknown",
+      "description": "The checked-in synthetic case preserves an unverified station zone and step-free path.",
+      "scenario_id": "preview_fog_unknown",
+      "inputs": {
+        "corridor_id": "DEMO-FOG-CORRIDOR-1",
+        "occurred_at": "2026-12-17T03:05:00Z",
+        "disruption": {
+          "disruption_type": "DENSE_WINTER_FOG",
+          "severity": "HIGH",
+          "seed_delay_minutes": 45.0,
+          "origin_station_id": "DEMO-STN-01",
+          "affected_service_id": "DEMO-SVC-101"
+        },
+        "service_timeline": [
+          {
+            "service_id": "DEMO-SVC-101",
+            "leg_index": 0,
+            "from_station_id": "DEMO-STN-01",
+            "to_station_id": "DEMO-STN-02",
+            "scheduled_departure_utc": "2026-12-17T05:00:00Z",
+            "scheduled_arrival_utc": "2026-12-17T05:55:00Z",
+            "scheduled_dwell_minutes": 5,
+            "minimum_turnaround_minutes": 10,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "service_id": "DEMO-SVC-101",
+            "leg_index": 1,
+            "from_station_id": "DEMO-STN-02",
+            "to_station_id": "DEMO-STN-03",
+            "scheduled_departure_utc": "2026-12-17T06:00:00Z",
+            "scheduled_arrival_utc": "2026-12-17T07:05:00Z",
+            "scheduled_dwell_minutes": 8,
+            "minimum_turnaround_minutes": 10,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "service_id": "DEMO-SVC-101",
+            "leg_index": 2,
+            "from_station_id": "DEMO-STN-03",
+            "to_station_id": "DEMO-STN-04",
+            "scheduled_departure_utc": "2026-12-17T07:13:00Z",
+            "scheduled_arrival_utc": "2026-12-17T08:15:00Z",
+            "scheduled_dwell_minutes": 0,
+            "minimum_turnaround_minutes": 15,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "service_id": "DEMO-SVC-201",
+            "leg_index": 0,
+            "from_station_id": "DEMO-STN-03",
+            "to_station_id": "DEMO-STN-04",
+            "scheduled_departure_utc": "2026-12-17T07:40:00Z",
+            "scheduled_arrival_utc": "2026-12-17T08:35:00Z",
+            "scheduled_dwell_minutes": 0,
+            "minimum_turnaround_minutes": 15,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "service_id": "DEMO-SVC-901",
+            "leg_index": 0,
+            "from_station_id": "DEMO-STN-05",
+            "to_station_id": "DEMO-STN-06",
+            "scheduled_departure_utc": "2026-12-17T06:30:00Z",
+            "scheduled_arrival_utc": "2026-12-17T07:15:00Z",
+            "scheduled_dwell_minutes": 0,
+            "minimum_turnaround_minutes": 10,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          }
+        ],
+        "station_graph_ref": {
+          "station_id": "DEMO-STN-03",
+          "graph_version": "2.0.0",
+          "dataset_version": "demo-corridor-v1",
+          "source_id": "demo-corridor-v1-station-graphs",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        },
+        "transfer_requirements": {
+          "from_service_id": "DEMO-SVC-101",
+          "to_service_id": "DEMO-SVC-201",
+          "transfer_station_id": "DEMO-STN-03",
+          "connecting_departure_utc": "2026-12-17T07:40:00Z",
+          "minimum_transfer_minutes": 15,
+          "source_id": "demo-corridor-v1-services",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        },
+        "passenger_routing_preferences": {
+          "step_free_required": true,
+          "avoid_crowded_zones": true
+        },
+        "zone_baseline_data": [
+          {
+            "station_id": "DEMO-STN-01",
+            "zone_id": "ZONE-CONCOURSE",
+            "occupancy_baseline": 95,
+            "average_group_size": 1.6,
+            "estimated_exits_per_window": 25,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-01",
+            "zone_id": "ZONE-PF-1",
+            "occupancy_baseline": 70,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 20,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-CONCOURSE",
+            "occupancy_baseline": 85,
+            "average_group_size": 1.8,
+            "estimated_exits_per_window": 18,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-HOLDING",
+            "occupancy_baseline": "UNKNOWN",
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": "UNKNOWN",
+            "source_id": "UNKNOWN",
+            "source_timestamp": null
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-PF-1",
+            "occupancy_baseline": 75,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 15,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-CONCOURSE",
+            "occupancy_baseline": 185,
+            "average_group_size": 1.7,
+            "estimated_exits_per_window": 35,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-PF-1",
+            "occupancy_baseline": 140,
+            "average_group_size": 1.6,
+            "estimated_exits_per_window": 28,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-PF-2",
+            "occupancy_baseline": 110,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 22,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-WAITING-ANNEX",
+            "occupancy_baseline": 40,
+            "average_group_size": 1.4,
+            "estimated_exits_per_window": 10,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-04",
+            "zone_id": "ZONE-CONCOURSE",
+            "occupancy_baseline": 90,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 30,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-04",
+            "zone_id": "ZONE-PF-1",
+            "occupancy_baseline": 65,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 25,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          }
+        ],
+        "capacity_metadata": [
+          {
+            "station_id": "DEMO-STN-01",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 240,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-01",
+            "zone_id": "ZONE-PF-1",
+            "configured_capacity": 180,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 160,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-HOLDING",
+            "configured_capacity": 120,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-PF-1",
+            "configured_capacity": 140,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 320,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-PF-1",
+            "configured_capacity": 220,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-PF-2",
+            "configured_capacity": 220,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-WAITING-ANNEX",
+            "configured_capacity": "UNKNOWN",
+            "capacity_source": "UNKNOWN",
+            "source_id": "UNKNOWN",
+            "source_timestamp": null
+          },
+          {
+            "station_id": "DEMO-STN-04",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 200,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-04",
+            "zone_id": "ZONE-PF-1",
+            "configured_capacity": 160,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-05",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 80,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-06",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 80,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          }
+        ],
+        "source_freshness_metadata": [
+          {
+            "source_id": "UNKNOWN",
+            "source_timestamp": null,
+            "freshness_status": "UNKNOWN",
+            "max_age_seconds": 900,
+            "reason_code": "MISSING_SOURCE_ID"
+          },
+          {
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "freshness_status": "FRESH",
+            "max_age_seconds": 900,
+            "reason_code": "WITHIN_MAX_SOURCE_AGE"
+          },
+          {
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "freshness_status": "FRESH",
+            "max_age_seconds": 900,
+            "reason_code": "WITHIN_MAX_SOURCE_AGE"
+          },
+          {
+            "source_id": "demo-corridor-v1-station-graphs",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "freshness_status": "FRESH",
+            "max_age_seconds": 900,
+            "reason_code": "WITHIN_MAX_SOURCE_AGE"
+          },
+          {
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "freshness_status": "FRESH",
+            "max_age_seconds": 900,
+            "reason_code": "WITHIN_MAX_SOURCE_AGE"
+          }
+        ],
+        "data_mode": "SIMULATED",
+        "scenario_id": "preview_fog_unknown",
+        "dataset_version": "demo-corridor-v1",
+        "engine_bundle_version": "2.0.0",
+        "input_hash": "abe7d59771bf539d240a1303f9f53cfde1eca48bfd3dfe2992e51e272a80104c"
+      },
+      "results": {
+        "state": "COMPLETE",
+        "generated_at": "2026-12-17T03:06:00Z",
+        "freshness_status": "UNKNOWN",
+        "input_hash": "abe7d59771bf539d240a1303f9f53cfde1eca48bfd3dfe2992e51e272a80104c",
+        "limitations": [
+          "Cross-service delay propagation is not modelled; only legs on the affected service sequence are propagated.",
+          "Delay windows are deterministic scenario estimates, not statistical confidence intervals.",
+          "Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees.",
+          "Transfer evaluation relies on synthetic schedule windows and does not account for unmodelled platform changes.",
+          "All occupancy and pressure figures are simulated time-bucket estimates, not live sensor/CCTV counts.",
+          "Zones with missing, UNKNOWN, or zero capacity or UNKNOWN baseline data return UNKNOWN without percentage fabrication.",
+          "Crowd-pressure penalties are uncalibrated prototype preference weights, not measured walking minutes.",
+          "Facilities with UNKNOWN availability or staffing status must never be assumed operational or staffed.",
+          "Alert Gate is a pure deterministic policy evaluator; eligibility never implies message delivery.",
+          "Notification transport remains separate (NOT_DISPATCHED_POLICY_ONLY).",
+          "Prototype policy thresholds and simulated inputs do not guarantee railway connections or facility availability."
+        ],
+        "engines": {
+          "fogcast": {
+            "engine_name": "FOGCAST",
+            "engine_version": "2.0.0",
+            "status": "OK",
+            "result": {
+              "affected_stations": [
+                "DEMO-STN-01",
+                "DEMO-STN-02",
+                "DEMO-STN-03",
+                "DEMO-STN-04"
+              ],
+              "leg_estimates": [
+                {
+                  "service_id": "DEMO-SVC-101",
+                  "leg_index": 0,
+                  "from_station_id": "DEMO-STN-01",
+                  "to_station_id": "DEMO-STN-02",
+                  "scheduled_departure_utc": "2026-12-17T05:00:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T05:55:00Z",
+                  "predicted_departure_utc": "2026-12-17T05:45:00Z",
+                  "predicted_arrival_utc": "2026-12-17T06:40:00Z",
+                  "departure_delay_minutes": 45.0,
+                  "estimated_delay_minutes": 45.0,
+                  "scheduled_dwell_minutes": 5,
+                  "minimum_turnaround_minutes": 10,
+                  "status": "SEED_DELAY_APPLIED"
+                },
+                {
+                  "service_id": "DEMO-SVC-101",
+                  "leg_index": 1,
+                  "from_station_id": "DEMO-STN-02",
+                  "to_station_id": "DEMO-STN-03",
+                  "scheduled_departure_utc": "2026-12-17T06:00:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T07:05:00Z",
+                  "predicted_departure_utc": "2026-12-17T06:31:15Z",
+                  "predicted_arrival_utc": "2026-12-17T07:36:15Z",
+                  "departure_delay_minutes": 31.25,
+                  "estimated_delay_minutes": 31.25,
+                  "scheduled_dwell_minutes": 8,
+                  "minimum_turnaround_minutes": 10,
+                  "status": "PROPAGATED"
+                },
+                {
+                  "service_id": "DEMO-SVC-101",
+                  "leg_index": 2,
+                  "from_station_id": "DEMO-STN-03",
+                  "to_station_id": "DEMO-STN-04",
+                  "scheduled_departure_utc": "2026-12-17T07:13:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T08:15:00Z",
+                  "predicted_departure_utc": "2026-12-17T07:29:33.600000Z",
+                  "predicted_arrival_utc": "2026-12-17T08:31:33.600000Z",
+                  "departure_delay_minutes": 16.56,
+                  "estimated_delay_minutes": 16.56,
+                  "scheduled_dwell_minutes": 0,
+                  "minimum_turnaround_minutes": 15,
+                  "status": "PROPAGATED"
+                },
+                {
+                  "service_id": "DEMO-SVC-201",
+                  "leg_index": 0,
+                  "from_station_id": "DEMO-STN-03",
+                  "to_station_id": "DEMO-STN-04",
+                  "scheduled_departure_utc": "2026-12-17T07:40:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T08:35:00Z",
+                  "predicted_departure_utc": "2026-12-17T07:40:00Z",
+                  "predicted_arrival_utc": "2026-12-17T08:35:00Z",
+                  "departure_delay_minutes": 0.0,
+                  "estimated_delay_minutes": 0.0,
+                  "scheduled_dwell_minutes": 0,
+                  "minimum_turnaround_minutes": 15,
+                  "status": "UNAFFECTED_NO_CROSS_SERVICE_PROPAGATION"
+                },
+                {
+                  "service_id": "DEMO-SVC-901",
+                  "leg_index": 0,
+                  "from_station_id": "DEMO-STN-05",
+                  "to_station_id": "DEMO-STN-06",
+                  "scheduled_departure_utc": "2026-12-17T06:30:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T07:15:00Z",
+                  "predicted_departure_utc": "2026-12-17T06:30:00Z",
+                  "predicted_arrival_utc": "2026-12-17T07:15:00Z",
+                  "departure_delay_minutes": 0.0,
+                  "estimated_delay_minutes": 0.0,
+                  "scheduled_dwell_minutes": 0,
+                  "minimum_turnaround_minutes": 10,
+                  "status": "UNAFFECTED_NO_CROSS_SERVICE_PROPAGATION"
+                }
+              ],
+              "propagation_trace": [
+                "DEMO-SVC-101 leg 0 (DEMO-STN-01->DEMO-STN-02): seed_departure_delay=min(45.0, 240.0)=45.0m, seed_arrival_delay=45.0m (propagation factor and recovery not applied to seed leg).",
+                "DEMO-SVC-101 leg 1 (DEMO-STN-02->DEMO-STN-03): absorbable_dwell_slack=max(0, 5-2)=3.0m, next_departure_delay=min(240.0, max(0, 45.0*0.85-4.0-3.0))=31.25m, next_arrival_delay=31.25m (PROPAGATED).",
+                "DEMO-SVC-101 leg 2 (DEMO-STN-03->DEMO-STN-04): absorbable_dwell_slack=max(0, 8-2)=6.0m, next_departure_delay=min(240.0, max(0, 31.25*0.85-4.0-6.0))=16.56m, next_arrival_delay=16.56m (PROPAGATED).",
+                "Service DEMO-SVC-201 unaffected (1 leg(s)); cross-service propagation is not modelled.",
+                "Service DEMO-SVC-901 unaffected (1 leg(s)); cross-service propagation is not modelled."
+              ],
+              "parameters": {
+                "propagation_factor": 0.85,
+                "recovery_allowance_minutes": 4.0,
+                "hard_delay_cap_minutes": 240.0,
+                "min_dwell_minutes": 2
+              },
+              "note": "SCENARIO_ESTIMATE_NOT_STATISTICAL_CI"
+            },
+            "explanation": "FOGCAST propagated 45.0m seed fog delay on DEMO-SVC-101 from DEMO-STN-01 (factor=0.85, recovery=4.0m, cap=240.0m, min_dwell=2m) across 3 service leg(s); 4 station(s) affected.",
+            "warnings": [],
+            "limitations": [
+              "Cross-service delay propagation is not modelled; only legs on the affected service sequence are propagated.",
+              "Delay windows are deterministic scenario estimates, not statistical confidence intervals."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "abe7d59771bf539d240a1303f9f53cfde1eca48bfd3dfe2992e51e272a80104c",
+            "freshness_status": "FRESH",
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "schema_version": "2.0.0",
+            "rule_id": "FOGCAST_CORRIDOR_PROPAGATION_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "abe7d59771bf539d240a1303f9f53cfde1eca48bfd3dfe2992e51e272a80104c",
+              "freshness_status": "FRESH",
+              "limitations": [
+                "Cross-service delay propagation is not modelled; only legs on the affected service sequence are propagated.",
+                "Delay windows are deterministic scenario estimates, not statistical confidence intervals."
+              ]
+            },
+            "attribution": {
+              "source_id": "demo-corridor-v1-services",
+              "source_timestamp": "2026-12-17T03:00:00Z",
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "FOGCAST_CORRIDOR_PROPAGATION_V2"
+            }
+          },
+          "fogbridge": {
+            "engine_name": "FOGBRIDGE",
+            "engine_version": "2.0.0",
+            "status": "OK",
+            "result": {
+              "from_service_id": "DEMO-SVC-101",
+              "to_service_id": "DEMO-SVC-201",
+              "transfer_station_id": "DEMO-STN-03",
+              "predicted_arrival_utc": "2026-12-17T07:36:15Z",
+              "connecting_departure_utc": "2026-12-17T07:40:00Z",
+              "remaining_transfer_minutes": 3.75,
+              "minimum_transfer_minutes": 15,
+              "buffer_after_minimum": -11.25,
+              "risk_band": "AT_RISK",
+              "arithmetic_trace": "remaining_transfer_minutes = (2026-12-17T07:40:00Z - 2026-12-17T07:36:15Z) = 3.75m; buffer_after_minimum = 3.75m - 15.0m = -11.25m -> AT_RISK",
+              "threshold_disclaimer": "Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees."
+            },
+            "explanation": "FOGBRIDGE connection DEMO-SVC-101 -> DEMO-SVC-201 at DEMO-STN-03: remaining_transfer_minutes = (2026-12-17T07:40:00Z - 2026-12-17T07:36:15Z) = 3.75m; buffer_after_minimum = 3.75m - 15.0m = -11.25m -> AT_RISK. Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees.",
+            "warnings": [],
+            "limitations": [
+              "Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees.",
+              "Transfer evaluation relies on synthetic schedule windows and does not account for unmodelled platform changes."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "abe7d59771bf539d240a1303f9f53cfde1eca48bfd3dfe2992e51e272a80104c",
+            "freshness_status": "FRESH",
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "schema_version": "2.0.0",
+            "rule_id": "FOGBRIDGE_TRANSFER_RISK_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "abe7d59771bf539d240a1303f9f53cfde1eca48bfd3dfe2992e51e272a80104c",
+              "freshness_status": "FRESH",
+              "limitations": [
+                "Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees.",
+                "Transfer evaluation relies on synthetic schedule windows and does not account for unmodelled platform changes."
+              ]
+            },
+            "attribution": {
+              "source_id": "demo-corridor-v1-services",
+              "source_timestamp": "2026-12-17T03:00:00Z",
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "FOGBRIDGE_TRANSFER_RISK_V2"
+            }
+          },
+          "platformflow": {
+            "engine_name": "PLATFORMFLOW",
+            "engine_version": "2.0.0",
+            "status": "OK",
+            "result": {
+              "window_minutes": 15,
+              "field_units": {
+                "occupancy_baseline": "persons (starting occupancy count in zone at window start)",
+                "average_group_size": "persons_per_service_event (multiplier applied per counted arriving or departing service event)",
+                "arrivals_t": "service_arrival_events_in_window (unique service legs arriving at station within window)",
+                "departures_t": "service_departure_events_in_window (unique service legs departing station within window)",
+                "estimated_exits_per_window": "persons (estimated persons exiting zone during window)",
+                "configured_capacity": "persons (maximum configured zone capacity from versioned fixture)",
+                "window_minutes": "minutes (time-bucket duration, default 15)"
+              },
+              "zone_estimates": [
+                {
+                  "station_id": "DEMO-STN-01",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T05:45:00Z",
+                  "window_end_utc": "2026-12-17T06:00:00Z",
+                  "occupancy_baseline": 95,
+                  "average_group_size": 1.6,
+                  "estimated_exits_per_window": 25,
+                  "arrivals_t": 0,
+                  "departures_t": 1,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L0@2026-12-17T05:45:00Z"
+                  ],
+                  "raw_occupancy": 68.4,
+                  "estimated_occupancy": 68.4,
+                  "configured_capacity": 240,
+                  "pressure_ratio": 0.285,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-01",
+                  "zone_id": "ZONE-PF-1",
+                  "window_start_utc": "2026-12-17T05:45:00Z",
+                  "window_end_utc": "2026-12-17T06:00:00Z",
+                  "occupancy_baseline": 70,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 20,
+                  "arrivals_t": 0,
+                  "departures_t": 1,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L0@2026-12-17T05:45:00Z"
+                  ],
+                  "raw_occupancy": 48.5,
+                  "estimated_occupancy": 48.5,
+                  "configured_capacity": 180,
+                  "pressure_ratio": 0.2694,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-02",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T06:31:15Z",
+                  "window_end_utc": "2026-12-17T06:46:15Z",
+                  "occupancy_baseline": 85,
+                  "average_group_size": 1.8,
+                  "estimated_exits_per_window": 18,
+                  "arrivals_t": 1,
+                  "departures_t": 1,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L0@2026-12-17T06:40:00Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L1@2026-12-17T06:31:15Z"
+                  ],
+                  "raw_occupancy": 67.0,
+                  "estimated_occupancy": 67.0,
+                  "configured_capacity": 160,
+                  "pressure_ratio": 0.4188,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-02",
+                  "zone_id": "ZONE-HOLDING",
+                  "window_start_utc": "2026-12-17T06:31:15Z",
+                  "window_end_utc": "2026-12-17T06:46:15Z",
+                  "arrivals_t": 0,
+                  "departures_t": 0,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [],
+                  "estimated_occupancy": "UNKNOWN",
+                  "configured_capacity": 120,
+                  "pressure_ratio": null,
+                  "pressure_band": "UNKNOWN",
+                  "reason_code": "UNKNOWN_OR_INVALID_BASELINE_OCCUPANCY"
+                },
+                {
+                  "station_id": "DEMO-STN-02",
+                  "zone_id": "ZONE-PF-1",
+                  "window_start_utc": "2026-12-17T06:31:15Z",
+                  "window_end_utc": "2026-12-17T06:46:15Z",
+                  "occupancy_baseline": 75,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 15,
+                  "arrivals_t": 1,
+                  "departures_t": 1,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L0@2026-12-17T06:40:00Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L1@2026-12-17T06:31:15Z"
+                  ],
+                  "raw_occupancy": 60.0,
+                  "estimated_occupancy": 60.0,
+                  "configured_capacity": 140,
+                  "pressure_ratio": 0.4286,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-03",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T07:29:33.600000Z",
+                  "window_end_utc": "2026-12-17T07:44:33.600000Z",
+                  "occupancy_baseline": 185,
+                  "average_group_size": 1.7,
+                  "estimated_exits_per_window": 35,
+                  "arrivals_t": 1,
+                  "departures_t": 2,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L1@2026-12-17T07:36:15Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L2@2026-12-17T07:29:33.600000Z",
+                    "DEPARTURE:DEMO-SVC-201#L0@2026-12-17T07:40:00Z"
+                  ],
+                  "raw_occupancy": 148.3,
+                  "estimated_occupancy": 148.3,
+                  "configured_capacity": 320,
+                  "pressure_ratio": 0.4634,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-03",
+                  "zone_id": "ZONE-PF-1",
+                  "window_start_utc": "2026-12-17T07:29:33.600000Z",
+                  "window_end_utc": "2026-12-17T07:44:33.600000Z",
+                  "occupancy_baseline": 140,
+                  "average_group_size": 1.6,
+                  "estimated_exits_per_window": 28,
+                  "arrivals_t": 1,
+                  "departures_t": 2,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L1@2026-12-17T07:36:15Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L2@2026-12-17T07:29:33.600000Z",
+                    "DEPARTURE:DEMO-SVC-201#L0@2026-12-17T07:40:00Z"
+                  ],
+                  "raw_occupancy": 110.4,
+                  "estimated_occupancy": 110.4,
+                  "configured_capacity": 220,
+                  "pressure_ratio": 0.5018,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-03",
+                  "zone_id": "ZONE-PF-2",
+                  "window_start_utc": "2026-12-17T07:29:33.600000Z",
+                  "window_end_utc": "2026-12-17T07:44:33.600000Z",
+                  "occupancy_baseline": 110,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 22,
+                  "arrivals_t": 1,
+                  "departures_t": 2,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L1@2026-12-17T07:36:15Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L2@2026-12-17T07:29:33.600000Z",
+                    "DEPARTURE:DEMO-SVC-201#L0@2026-12-17T07:40:00Z"
+                  ],
+                  "raw_occupancy": 86.5,
+                  "estimated_occupancy": 86.5,
+                  "configured_capacity": 220,
+                  "pressure_ratio": 0.3932,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-03",
+                  "zone_id": "ZONE-WAITING-ANNEX",
+                  "window_start_utc": "2026-12-17T07:29:33.600000Z",
+                  "window_end_utc": "2026-12-17T07:44:33.600000Z",
+                  "arrivals_t": 0,
+                  "departures_t": 0,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [],
+                  "estimated_occupancy": "UNKNOWN",
+                  "configured_capacity": "UNKNOWN",
+                  "pressure_ratio": null,
+                  "pressure_band": "UNKNOWN",
+                  "reason_code": "UNKNOWN_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-04",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T08:31:33.600000Z",
+                  "window_end_utc": "2026-12-17T08:46:33.600000Z",
+                  "occupancy_baseline": 90,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 30,
+                  "arrivals_t": 2,
+                  "departures_t": 0,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L2@2026-12-17T08:31:33.600000Z",
+                    "ARRIVAL:DEMO-SVC-201#L0@2026-12-17T08:35:00Z"
+                  ],
+                  "counted_departure_events": [],
+                  "raw_occupancy": 63.0,
+                  "estimated_occupancy": 63.0,
+                  "configured_capacity": 200,
+                  "pressure_ratio": 0.315,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-04",
+                  "zone_id": "ZONE-PF-1",
+                  "window_start_utc": "2026-12-17T08:31:33.600000Z",
+                  "window_end_utc": "2026-12-17T08:46:33.600000Z",
+                  "occupancy_baseline": 65,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 25,
+                  "arrivals_t": 2,
+                  "departures_t": 0,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L2@2026-12-17T08:31:33.600000Z",
+                    "ARRIVAL:DEMO-SVC-201#L0@2026-12-17T08:35:00Z"
+                  ],
+                  "counted_departure_events": [],
+                  "raw_occupancy": 43.0,
+                  "estimated_occupancy": 43.0,
+                  "configured_capacity": 160,
+                  "pressure_ratio": 0.2687,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-05",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T06:30:00Z",
+                  "window_end_utc": "2026-12-17T06:45:00Z",
+                  "arrivals_t": 0,
+                  "departures_t": 0,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [],
+                  "estimated_occupancy": "UNKNOWN",
+                  "configured_capacity": 80,
+                  "pressure_ratio": null,
+                  "pressure_band": "UNKNOWN",
+                  "reason_code": "MISSING_BASELINE_DATA"
+                },
+                {
+                  "station_id": "DEMO-STN-06",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T07:15:00Z",
+                  "window_end_utc": "2026-12-17T07:30:00Z",
+                  "arrivals_t": 0,
+                  "departures_t": 0,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [],
+                  "estimated_occupancy": "UNKNOWN",
+                  "configured_capacity": 80,
+                  "pressure_ratio": null,
+                  "pressure_band": "UNKNOWN",
+                  "reason_code": "MISSING_BASELINE_DATA"
+                }
+              ]
+            },
+            "explanation": "PLATFORMFLOW evaluated 13 zone(s) using 15-minute buckets (9 classified, 4 UNKNOWN). Formula: clamp(baseline + arrivals*group_size - departures*group_size - exits, 0, capacity).",
+            "warnings": [
+              "DEMO-STN-02:ZONE-HOLDING:UNKNOWN_OR_INVALID_BASELINE_OCCUPANCY",
+              "DEMO-STN-03:ZONE-WAITING-ANNEX:UNKNOWN_CAPACITY",
+              "DEMO-STN-05:ZONE-CONCOURSE:MISSING_BASELINE_DATA",
+              "DEMO-STN-06:ZONE-CONCOURSE:MISSING_BASELINE_DATA",
+              "ZONE_OR_FLOW_FRESHNESS_UNKNOWN"
+            ],
+            "limitations": [
+              "All occupancy and pressure figures are simulated time-bucket estimates, not live sensor/CCTV counts.",
+              "Zones with missing, UNKNOWN, or zero capacity or UNKNOWN baseline data return UNKNOWN without percentage fabrication."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "abe7d59771bf539d240a1303f9f53cfde1eca48bfd3dfe2992e51e272a80104c",
+            "freshness_status": "UNKNOWN",
+            "source_id": "corridor:DEMO-FOG-CORRIDOR-1:zones",
+            "source_timestamp": null,
+            "schema_version": "2.0.0",
+            "rule_id": "PLATFORMFLOW_ZONE_PRESSURE_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "abe7d59771bf539d240a1303f9f53cfde1eca48bfd3dfe2992e51e272a80104c",
+              "freshness_status": "UNKNOWN",
+              "limitations": [
+                "All occupancy and pressure figures are simulated time-bucket estimates, not live sensor/CCTV counts.",
+                "Zones with missing, UNKNOWN, or zero capacity or UNKNOWN baseline data return UNKNOWN without percentage fabrication."
+              ]
+            },
+            "attribution": {
+              "source_id": "corridor:DEMO-FOG-CORRIDOR-1:zones",
+              "source_timestamp": null,
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "PLATFORMFLOW_ZONE_PRESSURE_V2"
+            }
+          },
+          "journeyguard": {
+            "engine_name": "JOURNEYGUARD",
+            "engine_version": "2.0.0",
+            "status": "UNKNOWN",
+            "result": {
+              "station_id": "DEMO-STN-03",
+              "origin_node_id": "NODE-PF-1",
+              "destination_node_id": "NODE-PF-2",
+              "step_free_required": true,
+              "avoid_crowded_zones": true,
+              "route_status": "NO_KNOWN_STEP_FREE_ROUTE",
+              "reason_code": "DISCONNECTED_OR_FILTERED_GRAPH",
+              "total_walk_minutes": null,
+              "total_preference_cost": null,
+              "steps": [],
+              "excluded_unknown_edges": [
+                "EDGE-CON-LIFT-PF2",
+                "EDGE-CON-TOILET",
+                "EDGE-LIFT-PF2"
+              ],
+              "excluded_inaccessible_edges": [
+                "EDGE-CON-STAIRS-PF1",
+                "EDGE-CON-STAIRS-PF2",
+                "EDGE-STAIRS-PF1",
+                "EDGE-STAIRS-PF2"
+              ],
+              "excluded_unavailable_edges": [],
+              "penalty_note": "Crowd-pressure penalties are uncalibrated prototype preference weights, not measured walking minutes."
+            },
+            "explanation": "JOURNEYGUARD found no verified path from NODE-PF-1 to NODE-PF-2 at DEMO-STN-03 (step_free_required=True); excluded 3 UNKNOWN and 4 inaccessible edge(s).",
+            "warnings": [
+              "EXCLUDED_UNKNOWN_FACILITY_EDGES",
+              "GRAPH_OR_PRESSURE_FRESHNESS_UNKNOWN",
+              "NO_KNOWN_STEP_FREE_ROUTE"
+            ],
+            "limitations": [
+              "Crowd-pressure penalties are uncalibrated prototype preference weights, not measured walking minutes.",
+              "Facilities with UNKNOWN availability or staffing status must never be assumed operational or staffed."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "abe7d59771bf539d240a1303f9f53cfde1eca48bfd3dfe2992e51e272a80104c",
+            "freshness_status": "UNKNOWN",
+            "source_id": "demo-corridor-v1-station-graphs",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "schema_version": "2.0.0",
+            "rule_id": "JOURNEYGUARD_ACCESSIBLE_ROUTING_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "abe7d59771bf539d240a1303f9f53cfde1eca48bfd3dfe2992e51e272a80104c",
+              "freshness_status": "UNKNOWN",
+              "limitations": [
+                "Crowd-pressure penalties are uncalibrated prototype preference weights, not measured walking minutes.",
+                "Facilities with UNKNOWN availability or staffing status must never be assumed operational or staffed."
+              ]
+            },
+            "attribution": {
+              "source_id": "demo-corridor-v1-station-graphs",
+              "source_timestamp": "2026-12-17T03:00:00Z",
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "JOURNEYGUARD_ACCESSIBLE_ROUTING_V2"
+            }
+          },
+          "alert_gate": {
+            "engine_name": "ALERT_GATE",
+            "engine_version": "2.0.0",
+            "status": "REVIEW_REQUIRED",
+            "result": {
+              "decision": "REVIEW_REQUIRED",
+              "notification_eligible": false,
+              "dispatch_status": "NOT_DISPATCHED_POLICY_ONLY",
+              "delivered": false,
+              "sns_transport_enabled": false,
+              "decision_table_version": "V2_6_PRIORITY_LOCKED",
+              "priority_evaluated": 3,
+              "reason_codes": [
+                "UNKNOWN_ACCESSIBILITY_ROUTE"
+              ],
+              "input_freshness_summary": {
+                "context_overall": "UNKNOWN",
+                "fogcast": "FRESH",
+                "fogbridge": "FRESH",
+                "platformflow": "UNKNOWN",
+                "journeyguard": "UNKNOWN"
+              },
+              "overall_freshness_status": "UNKNOWN",
+              "priority_4_flags": {
+                "material_risk": true,
+                "incomplete_context": true,
+                "triggered": true
+              },
+              "connection_notice": {
+                "included": false,
+                "risk_band": "AT_RISK",
+                "remaining_transfer_minutes": 3.75,
+                "buffer_after_minimum": -11.25,
+                "summary": "Connection notice withheld by Alert Gate policy."
+              },
+              "route_guidance": {
+                "included": false,
+                "route_status": "NO_KNOWN_STEP_FREE_ROUTE",
+                "step_free_required": true,
+                "steps": [],
+                "excluded_unknown_edges": [
+                  "EDGE-CON-LIFT-PF2",
+                  "EDGE-CON-TOILET",
+                  "EDGE-LIFT-PF2"
+                ],
+                "note": "No route-navigation instruction included because route is unverified or notice was withheld."
+              },
+              "crowd_advisory": {
+                "included": false,
+                "pressure_status": "UNKNOWN",
+                "zone_bands": {
+                  "ZONE-CONCOURSE": "NORMAL",
+                  "ZONE-PF-1": "NORMAL",
+                  "ZONE-PF-2": "NORMAL",
+                  "ZONE-WAITING-ANNEX": "UNKNOWN"
+                },
+                "summary": "Station pressure is UNKNOWN; crowd-based advice is withheld."
+              }
+            },
+            "explanation": "Alert Gate matched Priority 3 -> REVIEW_REQUIRED (notification_eligible=False, dispatch_status=NOT_DISPATCHED_POLICY_ONLY, freshness=UNKNOWN, risk_band=AT_RISK, route_status=NO_KNOWN_STEP_FREE_ROUTE, reasons=UNKNOWN_ACCESSIBILITY_ROUTE).",
+            "warnings": [
+              "ALERT_GATE_INPUT_FRESHNESS_UNKNOWN",
+              "NO_VERIFIED_STEP_FREE_ROUTE",
+              "STATION_PRESSURE_CONTAINS_UNKNOWN"
+            ],
+            "limitations": [
+              "Alert Gate is a pure deterministic policy evaluator; eligibility never implies message delivery.",
+              "Notification transport remains separate (NOT_DISPATCHED_POLICY_ONLY).",
+              "Prototype policy thresholds and simulated inputs do not guarantee railway connections or facility availability."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "abe7d59771bf539d240a1303f9f53cfde1eca48bfd3dfe2992e51e272a80104c",
+            "freshness_status": "UNKNOWN",
+            "source_id": "alert-gate:preview_fog_unknown",
+            "source_timestamp": "2026-12-17T03:05:00Z",
+            "schema_version": "2.0.0",
+            "rule_id": "ALERT_GATE_ELIGIBILITY_POLICY_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "abe7d59771bf539d240a1303f9f53cfde1eca48bfd3dfe2992e51e272a80104c",
+              "freshness_status": "UNKNOWN",
+              "limitations": [
+                "Alert Gate is a pure deterministic policy evaluator; eligibility never implies message delivery.",
+                "Notification transport remains separate (NOT_DISPATCHED_POLICY_ONLY).",
+                "Prototype policy thresholds and simulated inputs do not guarantee railway connections or facility availability."
+              ]
+            },
+            "attribution": {
+              "source_id": "alert-gate:preview_fog_unknown",
+              "source_timestamp": "2026-12-17T03:05:00Z",
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "ALERT_GATE_ELIGIBILITY_POLICY_V2"
+            }
+          }
+        }
+      },
+      "evidence_refs": [
+        "datasets/demo-corridor-v1/services.json",
+        "datasets/demo-corridor-v1/stations.json",
+        "datasets/demo-corridor-v1/baseline_counts.json",
+        "datasets/demo-corridor-v1/station_graphs.json"
+      ]
+    },
+    {
+      "id": "fog-fresh",
+      "label": "Fresh data · lower delay · transfer buffer safe",
+      "description": "A lower-delay evaluation using fixture rows with known zone capacities.",
+      "scenario_id": "preview_fog_moderate",
+      "inputs": {
+        "corridor_id": "DEMO-FOG-CORRIDOR-1",
+        "occurred_at": "2026-12-17T03:05:00Z",
+        "disruption": {
+          "disruption_type": "DENSE_WINTER_FOG",
+          "severity": "HIGH",
+          "seed_delay_minutes": 12.0,
+          "origin_station_id": "DEMO-STN-01",
+          "affected_service_id": "DEMO-SVC-101"
+        },
+        "service_timeline": [
+          {
+            "service_id": "DEMO-SVC-101",
+            "leg_index": 0,
+            "from_station_id": "DEMO-STN-01",
+            "to_station_id": "DEMO-STN-02",
+            "scheduled_departure_utc": "2026-12-17T05:00:00Z",
+            "scheduled_arrival_utc": "2026-12-17T05:55:00Z",
+            "scheduled_dwell_minutes": 5,
+            "minimum_turnaround_minutes": 10,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "service_id": "DEMO-SVC-101",
+            "leg_index": 1,
+            "from_station_id": "DEMO-STN-02",
+            "to_station_id": "DEMO-STN-03",
+            "scheduled_departure_utc": "2026-12-17T06:00:00Z",
+            "scheduled_arrival_utc": "2026-12-17T07:05:00Z",
+            "scheduled_dwell_minutes": 8,
+            "minimum_turnaround_minutes": 10,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "service_id": "DEMO-SVC-101",
+            "leg_index": 2,
+            "from_station_id": "DEMO-STN-03",
+            "to_station_id": "DEMO-STN-04",
+            "scheduled_departure_utc": "2026-12-17T07:13:00Z",
+            "scheduled_arrival_utc": "2026-12-17T08:15:00Z",
+            "scheduled_dwell_minutes": 0,
+            "minimum_turnaround_minutes": 15,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "service_id": "DEMO-SVC-201",
+            "leg_index": 0,
+            "from_station_id": "DEMO-STN-03",
+            "to_station_id": "DEMO-STN-04",
+            "scheduled_departure_utc": "2026-12-17T07:40:00Z",
+            "scheduled_arrival_utc": "2026-12-17T08:35:00Z",
+            "scheduled_dwell_minutes": 0,
+            "minimum_turnaround_minutes": 15,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "service_id": "DEMO-SVC-901",
+            "leg_index": 0,
+            "from_station_id": "DEMO-STN-05",
+            "to_station_id": "DEMO-STN-06",
+            "scheduled_departure_utc": "2026-12-17T06:30:00Z",
+            "scheduled_arrival_utc": "2026-12-17T07:15:00Z",
+            "scheduled_dwell_minutes": 0,
+            "minimum_turnaround_minutes": 10,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          }
+        ],
+        "station_graph_ref": {
+          "station_id": "DEMO-STN-03",
+          "graph_version": "2.0.0",
+          "dataset_version": "demo-corridor-v1",
+          "source_id": "demo-corridor-v1-station-graphs",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        },
+        "transfer_requirements": {
+          "from_service_id": "DEMO-SVC-101",
+          "to_service_id": "DEMO-SVC-201",
+          "transfer_station_id": "DEMO-STN-03",
+          "connecting_departure_utc": "2026-12-17T07:40:00Z",
+          "minimum_transfer_minutes": 15,
+          "source_id": "demo-corridor-v1-services",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        },
+        "passenger_routing_preferences": {
+          "step_free_required": true,
+          "avoid_crowded_zones": true
+        },
+        "zone_baseline_data": [
+          {
+            "station_id": "DEMO-STN-01",
+            "zone_id": "ZONE-CONCOURSE",
+            "occupancy_baseline": 95,
+            "average_group_size": 1.6,
+            "estimated_exits_per_window": 25,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-01",
+            "zone_id": "ZONE-PF-1",
+            "occupancy_baseline": 70,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 20,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-CONCOURSE",
+            "occupancy_baseline": 85,
+            "average_group_size": 1.8,
+            "estimated_exits_per_window": 18,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-PF-1",
+            "occupancy_baseline": 75,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 15,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-CONCOURSE",
+            "occupancy_baseline": 185,
+            "average_group_size": 1.7,
+            "estimated_exits_per_window": 35,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-PF-1",
+            "occupancy_baseline": 140,
+            "average_group_size": 1.6,
+            "estimated_exits_per_window": 28,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-PF-2",
+            "occupancy_baseline": 110,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 22,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-04",
+            "zone_id": "ZONE-CONCOURSE",
+            "occupancy_baseline": 90,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 30,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-04",
+            "zone_id": "ZONE-PF-1",
+            "occupancy_baseline": 65,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 25,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          }
+        ],
+        "capacity_metadata": [
+          {
+            "station_id": "DEMO-STN-01",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 240,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-01",
+            "zone_id": "ZONE-PF-1",
+            "configured_capacity": 180,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 160,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-HOLDING",
+            "configured_capacity": 120,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-PF-1",
+            "configured_capacity": 140,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 320,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-PF-1",
+            "configured_capacity": 220,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-PF-2",
+            "configured_capacity": 220,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-04",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 200,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-04",
+            "zone_id": "ZONE-PF-1",
+            "configured_capacity": 160,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-05",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 80,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-06",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 80,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          }
+        ],
+        "source_freshness_metadata": [
+          {
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "freshness_status": "FRESH",
+            "max_age_seconds": 900,
+            "reason_code": "WITHIN_MAX_SOURCE_AGE"
+          },
+          {
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "freshness_status": "FRESH",
+            "max_age_seconds": 900,
+            "reason_code": "WITHIN_MAX_SOURCE_AGE"
+          },
+          {
+            "source_id": "demo-corridor-v1-station-graphs",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "freshness_status": "FRESH",
+            "max_age_seconds": 900,
+            "reason_code": "WITHIN_MAX_SOURCE_AGE"
+          },
+          {
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "freshness_status": "FRESH",
+            "max_age_seconds": 900,
+            "reason_code": "WITHIN_MAX_SOURCE_AGE"
+          }
+        ],
+        "data_mode": "SIMULATED",
+        "scenario_id": "preview_fog_moderate",
+        "dataset_version": "demo-corridor-v1",
+        "engine_bundle_version": "2.0.0",
+        "input_hash": "145c210184c668bd15fea8282cacfd59c35ef998e38e62cc7947c41767b22b7c"
+      },
+      "results": {
+        "state": "COMPLETE",
+        "generated_at": "2026-12-17T03:06:00Z",
+        "freshness_status": "FRESH",
+        "input_hash": "145c210184c668bd15fea8282cacfd59c35ef998e38e62cc7947c41767b22b7c",
+        "limitations": [
+          "Cross-service delay propagation is not modelled; only legs on the affected service sequence are propagated.",
+          "Delay windows are deterministic scenario estimates, not statistical confidence intervals.",
+          "Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees.",
+          "Transfer evaluation relies on synthetic schedule windows and does not account for unmodelled platform changes.",
+          "All occupancy and pressure figures are simulated time-bucket estimates, not live sensor/CCTV counts.",
+          "Zones with missing, UNKNOWN, or zero capacity or UNKNOWN baseline data return UNKNOWN without percentage fabrication.",
+          "Crowd-pressure penalties are uncalibrated prototype preference weights, not measured walking minutes.",
+          "Facilities with UNKNOWN availability or staffing status must never be assumed operational or staffed.",
+          "Alert Gate is a pure deterministic policy evaluator; eligibility never implies message delivery.",
+          "Notification transport remains separate (NOT_DISPATCHED_POLICY_ONLY).",
+          "Prototype policy thresholds and simulated inputs do not guarantee railway connections or facility availability."
+        ],
+        "engines": {
+          "fogcast": {
+            "engine_name": "FOGCAST",
+            "engine_version": "2.0.0",
+            "status": "OK",
+            "result": {
+              "affected_stations": [
+                "DEMO-STN-01",
+                "DEMO-STN-02",
+                "DEMO-STN-03"
+              ],
+              "leg_estimates": [
+                {
+                  "service_id": "DEMO-SVC-101",
+                  "leg_index": 0,
+                  "from_station_id": "DEMO-STN-01",
+                  "to_station_id": "DEMO-STN-02",
+                  "scheduled_departure_utc": "2026-12-17T05:00:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T05:55:00Z",
+                  "predicted_departure_utc": "2026-12-17T05:12:00Z",
+                  "predicted_arrival_utc": "2026-12-17T06:07:00Z",
+                  "departure_delay_minutes": 12.0,
+                  "estimated_delay_minutes": 12.0,
+                  "scheduled_dwell_minutes": 5,
+                  "minimum_turnaround_minutes": 10,
+                  "status": "SEED_DELAY_APPLIED"
+                },
+                {
+                  "service_id": "DEMO-SVC-101",
+                  "leg_index": 1,
+                  "from_station_id": "DEMO-STN-02",
+                  "to_station_id": "DEMO-STN-03",
+                  "scheduled_departure_utc": "2026-12-17T06:00:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T07:05:00Z",
+                  "predicted_departure_utc": "2026-12-17T06:03:12Z",
+                  "predicted_arrival_utc": "2026-12-17T07:08:12Z",
+                  "departure_delay_minutes": 3.2,
+                  "estimated_delay_minutes": 3.2,
+                  "scheduled_dwell_minutes": 8,
+                  "minimum_turnaround_minutes": 10,
+                  "status": "PROPAGATED"
+                },
+                {
+                  "service_id": "DEMO-SVC-101",
+                  "leg_index": 2,
+                  "from_station_id": "DEMO-STN-03",
+                  "to_station_id": "DEMO-STN-04",
+                  "scheduled_departure_utc": "2026-12-17T07:13:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T08:15:00Z",
+                  "predicted_departure_utc": "2026-12-17T07:13:00Z",
+                  "predicted_arrival_utc": "2026-12-17T08:15:00Z",
+                  "departure_delay_minutes": 0.0,
+                  "estimated_delay_minutes": 0.0,
+                  "scheduled_dwell_minutes": 0,
+                  "minimum_turnaround_minutes": 15,
+                  "status": "RECOVERED"
+                },
+                {
+                  "service_id": "DEMO-SVC-201",
+                  "leg_index": 0,
+                  "from_station_id": "DEMO-STN-03",
+                  "to_station_id": "DEMO-STN-04",
+                  "scheduled_departure_utc": "2026-12-17T07:40:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T08:35:00Z",
+                  "predicted_departure_utc": "2026-12-17T07:40:00Z",
+                  "predicted_arrival_utc": "2026-12-17T08:35:00Z",
+                  "departure_delay_minutes": 0.0,
+                  "estimated_delay_minutes": 0.0,
+                  "scheduled_dwell_minutes": 0,
+                  "minimum_turnaround_minutes": 15,
+                  "status": "UNAFFECTED_NO_CROSS_SERVICE_PROPAGATION"
+                },
+                {
+                  "service_id": "DEMO-SVC-901",
+                  "leg_index": 0,
+                  "from_station_id": "DEMO-STN-05",
+                  "to_station_id": "DEMO-STN-06",
+                  "scheduled_departure_utc": "2026-12-17T06:30:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T07:15:00Z",
+                  "predicted_departure_utc": "2026-12-17T06:30:00Z",
+                  "predicted_arrival_utc": "2026-12-17T07:15:00Z",
+                  "departure_delay_minutes": 0.0,
+                  "estimated_delay_minutes": 0.0,
+                  "scheduled_dwell_minutes": 0,
+                  "minimum_turnaround_minutes": 10,
+                  "status": "UNAFFECTED_NO_CROSS_SERVICE_PROPAGATION"
+                }
+              ],
+              "propagation_trace": [
+                "DEMO-SVC-101 leg 0 (DEMO-STN-01->DEMO-STN-02): seed_departure_delay=min(12.0, 240.0)=12.0m, seed_arrival_delay=12.0m (propagation factor and recovery not applied to seed leg).",
+                "DEMO-SVC-101 leg 1 (DEMO-STN-02->DEMO-STN-03): absorbable_dwell_slack=max(0, 5-2)=3.0m, next_departure_delay=min(240.0, max(0, 12.0*0.85-4.0-3.0))=3.2m, next_arrival_delay=3.2m (PROPAGATED).",
+                "DEMO-SVC-101 leg 2 (DEMO-STN-03->DEMO-STN-04): absorbable_dwell_slack=max(0, 8-2)=6.0m, next_departure_delay=min(240.0, max(0, 3.2*0.85-4.0-6.0))=0.0m, next_arrival_delay=0.0m (RECOVERED).",
+                "Service DEMO-SVC-201 unaffected (1 leg(s)); cross-service propagation is not modelled.",
+                "Service DEMO-SVC-901 unaffected (1 leg(s)); cross-service propagation is not modelled."
+              ],
+              "parameters": {
+                "propagation_factor": 0.85,
+                "recovery_allowance_minutes": 4.0,
+                "hard_delay_cap_minutes": 240.0,
+                "min_dwell_minutes": 2
+              },
+              "note": "SCENARIO_ESTIMATE_NOT_STATISTICAL_CI"
+            },
+            "explanation": "FOGCAST propagated 12.0m seed fog delay on DEMO-SVC-101 from DEMO-STN-01 (factor=0.85, recovery=4.0m, cap=240.0m, min_dwell=2m) across 3 service leg(s); 3 station(s) affected.",
+            "warnings": [],
+            "limitations": [
+              "Cross-service delay propagation is not modelled; only legs on the affected service sequence are propagated.",
+              "Delay windows are deterministic scenario estimates, not statistical confidence intervals."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "145c210184c668bd15fea8282cacfd59c35ef998e38e62cc7947c41767b22b7c",
+            "freshness_status": "FRESH",
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "schema_version": "2.0.0",
+            "rule_id": "FOGCAST_CORRIDOR_PROPAGATION_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "145c210184c668bd15fea8282cacfd59c35ef998e38e62cc7947c41767b22b7c",
+              "freshness_status": "FRESH",
+              "limitations": [
+                "Cross-service delay propagation is not modelled; only legs on the affected service sequence are propagated.",
+                "Delay windows are deterministic scenario estimates, not statistical confidence intervals."
+              ]
+            },
+            "attribution": {
+              "source_id": "demo-corridor-v1-services",
+              "source_timestamp": "2026-12-17T03:00:00Z",
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "FOGCAST_CORRIDOR_PROPAGATION_V2"
+            }
+          },
+          "fogbridge": {
+            "engine_name": "FOGBRIDGE",
+            "engine_version": "2.0.0",
+            "status": "OK",
+            "result": {
+              "from_service_id": "DEMO-SVC-101",
+              "to_service_id": "DEMO-SVC-201",
+              "transfer_station_id": "DEMO-STN-03",
+              "predicted_arrival_utc": "2026-12-17T07:08:12Z",
+              "connecting_departure_utc": "2026-12-17T07:40:00Z",
+              "remaining_transfer_minutes": 31.8,
+              "minimum_transfer_minutes": 15,
+              "buffer_after_minimum": 16.8,
+              "risk_band": "SAFE",
+              "arithmetic_trace": "remaining_transfer_minutes = (2026-12-17T07:40:00Z - 2026-12-17T07:08:12Z) = 31.8m; buffer_after_minimum = 31.8m - 15.0m = 16.8m -> SAFE",
+              "threshold_disclaimer": "Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees."
+            },
+            "explanation": "FOGBRIDGE connection DEMO-SVC-101 -> DEMO-SVC-201 at DEMO-STN-03: remaining_transfer_minutes = (2026-12-17T07:40:00Z - 2026-12-17T07:08:12Z) = 31.8m; buffer_after_minimum = 31.8m - 15.0m = 16.8m -> SAFE. Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees.",
+            "warnings": [],
+            "limitations": [
+              "Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees.",
+              "Transfer evaluation relies on synthetic schedule windows and does not account for unmodelled platform changes."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "145c210184c668bd15fea8282cacfd59c35ef998e38e62cc7947c41767b22b7c",
+            "freshness_status": "FRESH",
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "schema_version": "2.0.0",
+            "rule_id": "FOGBRIDGE_TRANSFER_RISK_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "145c210184c668bd15fea8282cacfd59c35ef998e38e62cc7947c41767b22b7c",
+              "freshness_status": "FRESH",
+              "limitations": [
+                "Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees.",
+                "Transfer evaluation relies on synthetic schedule windows and does not account for unmodelled platform changes."
+              ]
+            },
+            "attribution": {
+              "source_id": "demo-corridor-v1-services",
+              "source_timestamp": "2026-12-17T03:00:00Z",
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "FOGBRIDGE_TRANSFER_RISK_V2"
+            }
+          },
+          "platformflow": {
+            "engine_name": "PLATFORMFLOW",
+            "engine_version": "2.0.0",
+            "status": "OK",
+            "result": {
+              "window_minutes": 15,
+              "field_units": {
+                "occupancy_baseline": "persons (starting occupancy count in zone at window start)",
+                "average_group_size": "persons_per_service_event (multiplier applied per counted arriving or departing service event)",
+                "arrivals_t": "service_arrival_events_in_window (unique service legs arriving at station within window)",
+                "departures_t": "service_departure_events_in_window (unique service legs departing station within window)",
+                "estimated_exits_per_window": "persons (estimated persons exiting zone during window)",
+                "configured_capacity": "persons (maximum configured zone capacity from versioned fixture)",
+                "window_minutes": "minutes (time-bucket duration, default 15)"
+              },
+              "zone_estimates": [
+                {
+                  "station_id": "DEMO-STN-01",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T05:12:00Z",
+                  "window_end_utc": "2026-12-17T05:27:00Z",
+                  "occupancy_baseline": 95,
+                  "average_group_size": 1.6,
+                  "estimated_exits_per_window": 25,
+                  "arrivals_t": 0,
+                  "departures_t": 1,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L0@2026-12-17T05:12:00Z"
+                  ],
+                  "raw_occupancy": 68.4,
+                  "estimated_occupancy": 68.4,
+                  "configured_capacity": 240,
+                  "pressure_ratio": 0.285,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-01",
+                  "zone_id": "ZONE-PF-1",
+                  "window_start_utc": "2026-12-17T05:12:00Z",
+                  "window_end_utc": "2026-12-17T05:27:00Z",
+                  "occupancy_baseline": 70,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 20,
+                  "arrivals_t": 0,
+                  "departures_t": 1,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L0@2026-12-17T05:12:00Z"
+                  ],
+                  "raw_occupancy": 48.5,
+                  "estimated_occupancy": 48.5,
+                  "configured_capacity": 180,
+                  "pressure_ratio": 0.2694,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-02",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T06:03:12Z",
+                  "window_end_utc": "2026-12-17T06:18:12Z",
+                  "occupancy_baseline": 85,
+                  "average_group_size": 1.8,
+                  "estimated_exits_per_window": 18,
+                  "arrivals_t": 1,
+                  "departures_t": 1,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L0@2026-12-17T06:07:00Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L1@2026-12-17T06:03:12Z"
+                  ],
+                  "raw_occupancy": 67.0,
+                  "estimated_occupancy": 67.0,
+                  "configured_capacity": 160,
+                  "pressure_ratio": 0.4188,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-02",
+                  "zone_id": "ZONE-HOLDING",
+                  "window_start_utc": "2026-12-17T06:03:12Z",
+                  "window_end_utc": "2026-12-17T06:18:12Z",
+                  "arrivals_t": 0,
+                  "departures_t": 0,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [],
+                  "estimated_occupancy": "UNKNOWN",
+                  "configured_capacity": 120,
+                  "pressure_ratio": null,
+                  "pressure_band": "UNKNOWN",
+                  "reason_code": "MISSING_BASELINE_DATA"
+                },
+                {
+                  "station_id": "DEMO-STN-02",
+                  "zone_id": "ZONE-PF-1",
+                  "window_start_utc": "2026-12-17T06:03:12Z",
+                  "window_end_utc": "2026-12-17T06:18:12Z",
+                  "occupancy_baseline": 75,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 15,
+                  "arrivals_t": 1,
+                  "departures_t": 1,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L0@2026-12-17T06:07:00Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L1@2026-12-17T06:03:12Z"
+                  ],
+                  "raw_occupancy": 60.0,
+                  "estimated_occupancy": 60.0,
+                  "configured_capacity": 140,
+                  "pressure_ratio": 0.4286,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-03",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T07:08:12Z",
+                  "window_end_utc": "2026-12-17T07:23:12Z",
+                  "occupancy_baseline": 185,
+                  "average_group_size": 1.7,
+                  "estimated_exits_per_window": 35,
+                  "arrivals_t": 1,
+                  "departures_t": 1,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L1@2026-12-17T07:08:12Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L2@2026-12-17T07:13:00Z"
+                  ],
+                  "raw_occupancy": 150.0,
+                  "estimated_occupancy": 150.0,
+                  "configured_capacity": 320,
+                  "pressure_ratio": 0.4688,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-03",
+                  "zone_id": "ZONE-PF-1",
+                  "window_start_utc": "2026-12-17T07:08:12Z",
+                  "window_end_utc": "2026-12-17T07:23:12Z",
+                  "occupancy_baseline": 140,
+                  "average_group_size": 1.6,
+                  "estimated_exits_per_window": 28,
+                  "arrivals_t": 1,
+                  "departures_t": 1,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L1@2026-12-17T07:08:12Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L2@2026-12-17T07:13:00Z"
+                  ],
+                  "raw_occupancy": 112.0,
+                  "estimated_occupancy": 112.0,
+                  "configured_capacity": 220,
+                  "pressure_ratio": 0.5091,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-03",
+                  "zone_id": "ZONE-PF-2",
+                  "window_start_utc": "2026-12-17T07:08:12Z",
+                  "window_end_utc": "2026-12-17T07:23:12Z",
+                  "occupancy_baseline": 110,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 22,
+                  "arrivals_t": 1,
+                  "departures_t": 1,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L1@2026-12-17T07:08:12Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L2@2026-12-17T07:13:00Z"
+                  ],
+                  "raw_occupancy": 88.0,
+                  "estimated_occupancy": 88.0,
+                  "configured_capacity": 220,
+                  "pressure_ratio": 0.4,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-04",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T08:15:00Z",
+                  "window_end_utc": "2026-12-17T08:30:00Z",
+                  "occupancy_baseline": 90,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 30,
+                  "arrivals_t": 1,
+                  "departures_t": 0,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L2@2026-12-17T08:15:00Z"
+                  ],
+                  "counted_departure_events": [],
+                  "raw_occupancy": 61.5,
+                  "estimated_occupancy": 61.5,
+                  "configured_capacity": 200,
+                  "pressure_ratio": 0.3075,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-04",
+                  "zone_id": "ZONE-PF-1",
+                  "window_start_utc": "2026-12-17T08:15:00Z",
+                  "window_end_utc": "2026-12-17T08:30:00Z",
+                  "occupancy_baseline": 65,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 25,
+                  "arrivals_t": 1,
+                  "departures_t": 0,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L2@2026-12-17T08:15:00Z"
+                  ],
+                  "counted_departure_events": [],
+                  "raw_occupancy": 41.5,
+                  "estimated_occupancy": 41.5,
+                  "configured_capacity": 160,
+                  "pressure_ratio": 0.2594,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-05",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T06:30:00Z",
+                  "window_end_utc": "2026-12-17T06:45:00Z",
+                  "arrivals_t": 0,
+                  "departures_t": 0,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [],
+                  "estimated_occupancy": "UNKNOWN",
+                  "configured_capacity": 80,
+                  "pressure_ratio": null,
+                  "pressure_band": "UNKNOWN",
+                  "reason_code": "MISSING_BASELINE_DATA"
+                },
+                {
+                  "station_id": "DEMO-STN-06",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T07:15:00Z",
+                  "window_end_utc": "2026-12-17T07:30:00Z",
+                  "arrivals_t": 0,
+                  "departures_t": 0,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [],
+                  "estimated_occupancy": "UNKNOWN",
+                  "configured_capacity": 80,
+                  "pressure_ratio": null,
+                  "pressure_band": "UNKNOWN",
+                  "reason_code": "MISSING_BASELINE_DATA"
+                }
+              ]
+            },
+            "explanation": "PLATFORMFLOW evaluated 12 zone(s) using 15-minute buckets (9 classified, 3 UNKNOWN). Formula: clamp(baseline + arrivals*group_size - departures*group_size - exits, 0, capacity).",
+            "warnings": [
+              "DEMO-STN-02:ZONE-HOLDING:MISSING_BASELINE_DATA",
+              "DEMO-STN-05:ZONE-CONCOURSE:MISSING_BASELINE_DATA",
+              "DEMO-STN-06:ZONE-CONCOURSE:MISSING_BASELINE_DATA"
+            ],
+            "limitations": [
+              "All occupancy and pressure figures are simulated time-bucket estimates, not live sensor/CCTV counts.",
+              "Zones with missing, UNKNOWN, or zero capacity or UNKNOWN baseline data return UNKNOWN without percentage fabrication."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "145c210184c668bd15fea8282cacfd59c35ef998e38e62cc7947c41767b22b7c",
+            "freshness_status": "FRESH",
+            "source_id": "corridor:DEMO-FOG-CORRIDOR-1:zones",
+            "source_timestamp": null,
+            "schema_version": "2.0.0",
+            "rule_id": "PLATFORMFLOW_ZONE_PRESSURE_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "145c210184c668bd15fea8282cacfd59c35ef998e38e62cc7947c41767b22b7c",
+              "freshness_status": "FRESH",
+              "limitations": [
+                "All occupancy and pressure figures are simulated time-bucket estimates, not live sensor/CCTV counts.",
+                "Zones with missing, UNKNOWN, or zero capacity or UNKNOWN baseline data return UNKNOWN without percentage fabrication."
+              ]
+            },
+            "attribution": {
+              "source_id": "corridor:DEMO-FOG-CORRIDOR-1:zones",
+              "source_timestamp": null,
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "PLATFORMFLOW_ZONE_PRESSURE_V2"
+            }
+          },
+          "journeyguard": {
+            "engine_name": "JOURNEYGUARD",
+            "engine_version": "2.0.0",
+            "status": "UNKNOWN",
+            "result": {
+              "station_id": "DEMO-STN-03",
+              "origin_node_id": "NODE-PF-1",
+              "destination_node_id": "NODE-PF-2",
+              "step_free_required": true,
+              "avoid_crowded_zones": true,
+              "route_status": "NO_KNOWN_STEP_FREE_ROUTE",
+              "reason_code": "DISCONNECTED_OR_FILTERED_GRAPH",
+              "total_walk_minutes": null,
+              "total_preference_cost": null,
+              "steps": [],
+              "excluded_unknown_edges": [
+                "EDGE-CON-LIFT-PF2",
+                "EDGE-CON-TOILET",
+                "EDGE-LIFT-PF2"
+              ],
+              "excluded_inaccessible_edges": [
+                "EDGE-CON-STAIRS-PF1",
+                "EDGE-CON-STAIRS-PF2",
+                "EDGE-STAIRS-PF1",
+                "EDGE-STAIRS-PF2"
+              ],
+              "excluded_unavailable_edges": [],
+              "penalty_note": "Crowd-pressure penalties are uncalibrated prototype preference weights, not measured walking minutes."
+            },
+            "explanation": "JOURNEYGUARD found no verified path from NODE-PF-1 to NODE-PF-2 at DEMO-STN-03 (step_free_required=True); excluded 3 UNKNOWN and 4 inaccessible edge(s).",
+            "warnings": [
+              "EXCLUDED_UNKNOWN_FACILITY_EDGES",
+              "NO_KNOWN_STEP_FREE_ROUTE"
+            ],
+            "limitations": [
+              "Crowd-pressure penalties are uncalibrated prototype preference weights, not measured walking minutes.",
+              "Facilities with UNKNOWN availability or staffing status must never be assumed operational or staffed."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "145c210184c668bd15fea8282cacfd59c35ef998e38e62cc7947c41767b22b7c",
+            "freshness_status": "FRESH",
+            "source_id": "demo-corridor-v1-station-graphs",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "schema_version": "2.0.0",
+            "rule_id": "JOURNEYGUARD_ACCESSIBLE_ROUTING_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "145c210184c668bd15fea8282cacfd59c35ef998e38e62cc7947c41767b22b7c",
+              "freshness_status": "FRESH",
+              "limitations": [
+                "Crowd-pressure penalties are uncalibrated prototype preference weights, not measured walking minutes.",
+                "Facilities with UNKNOWN availability or staffing status must never be assumed operational or staffed."
+              ]
+            },
+            "attribution": {
+              "source_id": "demo-corridor-v1-station-graphs",
+              "source_timestamp": "2026-12-17T03:00:00Z",
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "JOURNEYGUARD_ACCESSIBLE_ROUTING_V2"
+            }
+          },
+          "alert_gate": {
+            "engine_name": "ALERT_GATE",
+            "engine_version": "2.0.0",
+            "status": "REVIEW_REQUIRED",
+            "result": {
+              "decision": "REVIEW_REQUIRED",
+              "notification_eligible": false,
+              "dispatch_status": "NOT_DISPATCHED_POLICY_ONLY",
+              "delivered": false,
+              "sns_transport_enabled": false,
+              "decision_table_version": "V2_6_PRIORITY_LOCKED",
+              "priority_evaluated": 3,
+              "reason_codes": [
+                "UNKNOWN_ACCESSIBILITY_ROUTE"
+              ],
+              "input_freshness_summary": {
+                "context_overall": "FRESH",
+                "fogcast": "FRESH",
+                "fogbridge": "FRESH",
+                "platformflow": "FRESH",
+                "journeyguard": "FRESH"
+              },
+              "overall_freshness_status": "FRESH",
+              "priority_4_flags": {
+                "material_risk": false,
+                "incomplete_context": true,
+                "triggered": false
+              },
+              "connection_notice": {
+                "included": false,
+                "risk_band": "SAFE",
+                "remaining_transfer_minutes": 31.8,
+                "buffer_after_minimum": 16.8,
+                "summary": "Connection notice withheld by Alert Gate policy."
+              },
+              "route_guidance": {
+                "included": false,
+                "route_status": "NO_KNOWN_STEP_FREE_ROUTE",
+                "step_free_required": true,
+                "steps": [],
+                "excluded_unknown_edges": [
+                  "EDGE-CON-LIFT-PF2",
+                  "EDGE-CON-TOILET",
+                  "EDGE-LIFT-PF2"
+                ],
+                "note": "No route-navigation instruction included because route is unverified or notice was withheld."
+              },
+              "crowd_advisory": {
+                "included": false,
+                "pressure_status": "CLASSIFIED",
+                "zone_bands": {
+                  "ZONE-CONCOURSE": "NORMAL",
+                  "ZONE-PF-1": "NORMAL",
+                  "ZONE-PF-2": "NORMAL"
+                },
+                "summary": "Crowd advisory withheld by Alert Gate policy."
+              }
+            },
+            "explanation": "Alert Gate matched Priority 3 -> REVIEW_REQUIRED (notification_eligible=False, dispatch_status=NOT_DISPATCHED_POLICY_ONLY, freshness=FRESH, risk_band=SAFE, route_status=NO_KNOWN_STEP_FREE_ROUTE, reasons=UNKNOWN_ACCESSIBILITY_ROUTE).",
+            "warnings": [
+              "NO_VERIFIED_STEP_FREE_ROUTE"
+            ],
+            "limitations": [
+              "Alert Gate is a pure deterministic policy evaluator; eligibility never implies message delivery.",
+              "Notification transport remains separate (NOT_DISPATCHED_POLICY_ONLY).",
+              "Prototype policy thresholds and simulated inputs do not guarantee railway connections or facility availability."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "145c210184c668bd15fea8282cacfd59c35ef998e38e62cc7947c41767b22b7c",
+            "freshness_status": "FRESH",
+            "source_id": "alert-gate:preview_fog_moderate",
+            "source_timestamp": "2026-12-17T03:05:00Z",
+            "schema_version": "2.0.0",
+            "rule_id": "ALERT_GATE_ELIGIBILITY_POLICY_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "145c210184c668bd15fea8282cacfd59c35ef998e38e62cc7947c41767b22b7c",
+              "freshness_status": "FRESH",
+              "limitations": [
+                "Alert Gate is a pure deterministic policy evaluator; eligibility never implies message delivery.",
+                "Notification transport remains separate (NOT_DISPATCHED_POLICY_ONLY).",
+                "Prototype policy thresholds and simulated inputs do not guarantee railway connections or facility availability."
+              ]
+            },
+            "attribution": {
+              "source_id": "alert-gate:preview_fog_moderate",
+              "source_timestamp": "2026-12-17T03:05:00Z",
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "ALERT_GATE_ELIGIBILITY_POLICY_V2"
+            }
+          }
+        }
+      },
+      "evidence_refs": [
+        "datasets/demo-corridor-v1/services.json",
+        "datasets/demo-corridor-v1/stations.json",
+        "datasets/demo-corridor-v1/baseline_counts.json",
+        "datasets/demo-corridor-v1/station_graphs.json"
+      ]
+    },
+    {
+      "id": "stale-hold",
+      "label": "Stale timetable evidence · guidance suppressed",
+      "description": "The service source timestamp is intentionally outside the freshness window.",
+      "scenario_id": "preview_stale_hold",
+      "inputs": {
+        "corridor_id": "DEMO-FOG-CORRIDOR-1",
+        "occurred_at": "2026-12-17T03:05:00Z",
+        "disruption": {
+          "disruption_type": "DENSE_WINTER_FOG",
+          "severity": "HIGH",
+          "seed_delay_minutes": 30.0,
+          "origin_station_id": "DEMO-STN-01",
+          "affected_service_id": "DEMO-SVC-101"
+        },
+        "service_timeline": [
+          {
+            "service_id": "DEMO-SVC-101",
+            "leg_index": 0,
+            "from_station_id": "DEMO-STN-01",
+            "to_station_id": "DEMO-STN-02",
+            "scheduled_departure_utc": "2026-12-17T05:00:00Z",
+            "scheduled_arrival_utc": "2026-12-17T05:55:00Z",
+            "scheduled_dwell_minutes": 5,
+            "minimum_turnaround_minutes": 10,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T00:00:00Z"
+          },
+          {
+            "service_id": "DEMO-SVC-101",
+            "leg_index": 1,
+            "from_station_id": "DEMO-STN-02",
+            "to_station_id": "DEMO-STN-03",
+            "scheduled_departure_utc": "2026-12-17T06:00:00Z",
+            "scheduled_arrival_utc": "2026-12-17T07:05:00Z",
+            "scheduled_dwell_minutes": 8,
+            "minimum_turnaround_minutes": 10,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T00:00:00Z"
+          },
+          {
+            "service_id": "DEMO-SVC-101",
+            "leg_index": 2,
+            "from_station_id": "DEMO-STN-03",
+            "to_station_id": "DEMO-STN-04",
+            "scheduled_departure_utc": "2026-12-17T07:13:00Z",
+            "scheduled_arrival_utc": "2026-12-17T08:15:00Z",
+            "scheduled_dwell_minutes": 0,
+            "minimum_turnaround_minutes": 15,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T00:00:00Z"
+          },
+          {
+            "service_id": "DEMO-SVC-201",
+            "leg_index": 0,
+            "from_station_id": "DEMO-STN-03",
+            "to_station_id": "DEMO-STN-04",
+            "scheduled_departure_utc": "2026-12-17T07:40:00Z",
+            "scheduled_arrival_utc": "2026-12-17T08:35:00Z",
+            "scheduled_dwell_minutes": 0,
+            "minimum_turnaround_minutes": 15,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T00:00:00Z"
+          },
+          {
+            "service_id": "DEMO-SVC-901",
+            "leg_index": 0,
+            "from_station_id": "DEMO-STN-05",
+            "to_station_id": "DEMO-STN-06",
+            "scheduled_departure_utc": "2026-12-17T06:30:00Z",
+            "scheduled_arrival_utc": "2026-12-17T07:15:00Z",
+            "scheduled_dwell_minutes": 0,
+            "minimum_turnaround_minutes": 10,
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T00:00:00Z"
+          }
+        ],
+        "station_graph_ref": {
+          "station_id": "DEMO-STN-03",
+          "graph_version": "2.0.0",
+          "dataset_version": "demo-corridor-v1",
+          "source_id": "demo-corridor-v1-station-graphs",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        },
+        "transfer_requirements": {
+          "from_service_id": "DEMO-SVC-101",
+          "to_service_id": "DEMO-SVC-201",
+          "transfer_station_id": "DEMO-STN-03",
+          "connecting_departure_utc": "2026-12-17T07:40:00Z",
+          "minimum_transfer_minutes": 15,
+          "source_id": "demo-corridor-v1-services",
+          "source_timestamp": "2026-12-17T03:00:00Z"
+        },
+        "passenger_routing_preferences": {
+          "step_free_required": true,
+          "avoid_crowded_zones": true
+        },
+        "zone_baseline_data": [
+          {
+            "station_id": "DEMO-STN-01",
+            "zone_id": "ZONE-CONCOURSE",
+            "occupancy_baseline": 95,
+            "average_group_size": 1.6,
+            "estimated_exits_per_window": 25,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-01",
+            "zone_id": "ZONE-PF-1",
+            "occupancy_baseline": 70,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 20,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-CONCOURSE",
+            "occupancy_baseline": 85,
+            "average_group_size": 1.8,
+            "estimated_exits_per_window": 18,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-HOLDING",
+            "occupancy_baseline": "UNKNOWN",
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": "UNKNOWN",
+            "source_id": "UNKNOWN",
+            "source_timestamp": null
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-PF-1",
+            "occupancy_baseline": 75,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 15,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-CONCOURSE",
+            "occupancy_baseline": 185,
+            "average_group_size": 1.7,
+            "estimated_exits_per_window": 35,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-PF-1",
+            "occupancy_baseline": 140,
+            "average_group_size": 1.6,
+            "estimated_exits_per_window": 28,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-PF-2",
+            "occupancy_baseline": 110,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 22,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-WAITING-ANNEX",
+            "occupancy_baseline": 40,
+            "average_group_size": 1.4,
+            "estimated_exits_per_window": 10,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-04",
+            "zone_id": "ZONE-CONCOURSE",
+            "occupancy_baseline": 90,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 30,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-04",
+            "zone_id": "ZONE-PF-1",
+            "occupancy_baseline": 65,
+            "average_group_size": 1.5,
+            "estimated_exits_per_window": 25,
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          }
+        ],
+        "capacity_metadata": [
+          {
+            "station_id": "DEMO-STN-01",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 240,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-01",
+            "zone_id": "ZONE-PF-1",
+            "configured_capacity": 180,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 160,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-HOLDING",
+            "configured_capacity": 120,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-02",
+            "zone_id": "ZONE-PF-1",
+            "configured_capacity": 140,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 320,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-PF-1",
+            "configured_capacity": 220,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-PF-2",
+            "configured_capacity": 220,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-03",
+            "zone_id": "ZONE-WAITING-ANNEX",
+            "configured_capacity": "UNKNOWN",
+            "capacity_source": "UNKNOWN",
+            "source_id": "UNKNOWN",
+            "source_timestamp": null
+          },
+          {
+            "station_id": "DEMO-STN-04",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 200,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-04",
+            "zone_id": "ZONE-PF-1",
+            "configured_capacity": 160,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-05",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 80,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          },
+          {
+            "station_id": "DEMO-STN-06",
+            "zone_id": "ZONE-CONCOURSE",
+            "configured_capacity": 80,
+            "capacity_source": "SYNTHETIC_DEMO_FIXTURE",
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z"
+          }
+        ],
+        "source_freshness_metadata": [
+          {
+            "source_id": "UNKNOWN",
+            "source_timestamp": null,
+            "freshness_status": "UNKNOWN",
+            "max_age_seconds": 900,
+            "reason_code": "MISSING_SOURCE_ID"
+          },
+          {
+            "source_id": "demo-corridor-v1-baselines",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "freshness_status": "FRESH",
+            "max_age_seconds": 900,
+            "reason_code": "WITHIN_MAX_SOURCE_AGE"
+          },
+          {
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T00:00:00Z",
+            "freshness_status": "STALE",
+            "max_age_seconds": 900,
+            "reason_code": "EXCEEDED_MAX_SOURCE_AGE"
+          },
+          {
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "freshness_status": "FRESH",
+            "max_age_seconds": 900,
+            "reason_code": "WITHIN_MAX_SOURCE_AGE"
+          },
+          {
+            "source_id": "demo-corridor-v1-station-graphs",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "freshness_status": "FRESH",
+            "max_age_seconds": 900,
+            "reason_code": "WITHIN_MAX_SOURCE_AGE"
+          },
+          {
+            "source_id": "demo-corridor-v1-stations",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "freshness_status": "FRESH",
+            "max_age_seconds": 900,
+            "reason_code": "WITHIN_MAX_SOURCE_AGE"
+          }
+        ],
+        "data_mode": "SIMULATED",
+        "scenario_id": "preview_stale_hold",
+        "dataset_version": "demo-corridor-v1",
+        "engine_bundle_version": "2.0.0",
+        "input_hash": "0e3fb9720127175ec66c004c2fb30254a22ab5c44a3e0c6fb4254506d41a5944"
+      },
+      "results": {
+        "state": "COMPLETE",
+        "generated_at": "2026-12-17T03:06:00Z",
+        "freshness_status": "STALE",
+        "input_hash": "0e3fb9720127175ec66c004c2fb30254a22ab5c44a3e0c6fb4254506d41a5944",
+        "limitations": [
+          "Cross-service delay propagation is not modelled; only legs on the affected service sequence are propagated.",
+          "Delay windows are deterministic scenario estimates, not statistical confidence intervals.",
+          "Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees.",
+          "Transfer evaluation relies on synthetic schedule windows and does not account for unmodelled platform changes.",
+          "All occupancy and pressure figures are simulated time-bucket estimates, not live sensor/CCTV counts.",
+          "Zones with missing, UNKNOWN, or zero capacity or UNKNOWN baseline data return UNKNOWN without percentage fabrication.",
+          "Crowd-pressure penalties are uncalibrated prototype preference weights, not measured walking minutes.",
+          "Facilities with UNKNOWN availability or staffing status must never be assumed operational or staffed.",
+          "Alert Gate is a pure deterministic policy evaluator; eligibility never implies message delivery.",
+          "Notification transport remains separate (NOT_DISPATCHED_POLICY_ONLY).",
+          "Prototype policy thresholds and simulated inputs do not guarantee railway connections or facility availability."
+        ],
+        "engines": {
+          "fogcast": {
+            "engine_name": "FOGCAST",
+            "engine_version": "2.0.0",
+            "status": "OK",
+            "result": {
+              "affected_stations": [
+                "DEMO-STN-01",
+                "DEMO-STN-02",
+                "DEMO-STN-03",
+                "DEMO-STN-04"
+              ],
+              "leg_estimates": [
+                {
+                  "service_id": "DEMO-SVC-101",
+                  "leg_index": 0,
+                  "from_station_id": "DEMO-STN-01",
+                  "to_station_id": "DEMO-STN-02",
+                  "scheduled_departure_utc": "2026-12-17T05:00:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T05:55:00Z",
+                  "predicted_departure_utc": "2026-12-17T05:30:00Z",
+                  "predicted_arrival_utc": "2026-12-17T06:25:00Z",
+                  "departure_delay_minutes": 30.0,
+                  "estimated_delay_minutes": 30.0,
+                  "scheduled_dwell_minutes": 5,
+                  "minimum_turnaround_minutes": 10,
+                  "status": "SEED_DELAY_APPLIED"
+                },
+                {
+                  "service_id": "DEMO-SVC-101",
+                  "leg_index": 1,
+                  "from_station_id": "DEMO-STN-02",
+                  "to_station_id": "DEMO-STN-03",
+                  "scheduled_departure_utc": "2026-12-17T06:00:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T07:05:00Z",
+                  "predicted_departure_utc": "2026-12-17T06:18:30Z",
+                  "predicted_arrival_utc": "2026-12-17T07:23:30Z",
+                  "departure_delay_minutes": 18.5,
+                  "estimated_delay_minutes": 18.5,
+                  "scheduled_dwell_minutes": 8,
+                  "minimum_turnaround_minutes": 10,
+                  "status": "PROPAGATED"
+                },
+                {
+                  "service_id": "DEMO-SVC-101",
+                  "leg_index": 2,
+                  "from_station_id": "DEMO-STN-03",
+                  "to_station_id": "DEMO-STN-04",
+                  "scheduled_departure_utc": "2026-12-17T07:13:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T08:15:00Z",
+                  "predicted_departure_utc": "2026-12-17T07:18:43.200000Z",
+                  "predicted_arrival_utc": "2026-12-17T08:20:43.200000Z",
+                  "departure_delay_minutes": 5.72,
+                  "estimated_delay_minutes": 5.72,
+                  "scheduled_dwell_minutes": 0,
+                  "minimum_turnaround_minutes": 15,
+                  "status": "PROPAGATED"
+                },
+                {
+                  "service_id": "DEMO-SVC-201",
+                  "leg_index": 0,
+                  "from_station_id": "DEMO-STN-03",
+                  "to_station_id": "DEMO-STN-04",
+                  "scheduled_departure_utc": "2026-12-17T07:40:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T08:35:00Z",
+                  "predicted_departure_utc": "2026-12-17T07:40:00Z",
+                  "predicted_arrival_utc": "2026-12-17T08:35:00Z",
+                  "departure_delay_minutes": 0.0,
+                  "estimated_delay_minutes": 0.0,
+                  "scheduled_dwell_minutes": 0,
+                  "minimum_turnaround_minutes": 15,
+                  "status": "UNAFFECTED_NO_CROSS_SERVICE_PROPAGATION"
+                },
+                {
+                  "service_id": "DEMO-SVC-901",
+                  "leg_index": 0,
+                  "from_station_id": "DEMO-STN-05",
+                  "to_station_id": "DEMO-STN-06",
+                  "scheduled_departure_utc": "2026-12-17T06:30:00Z",
+                  "scheduled_arrival_utc": "2026-12-17T07:15:00Z",
+                  "predicted_departure_utc": "2026-12-17T06:30:00Z",
+                  "predicted_arrival_utc": "2026-12-17T07:15:00Z",
+                  "departure_delay_minutes": 0.0,
+                  "estimated_delay_minutes": 0.0,
+                  "scheduled_dwell_minutes": 0,
+                  "minimum_turnaround_minutes": 10,
+                  "status": "UNAFFECTED_NO_CROSS_SERVICE_PROPAGATION"
+                }
+              ],
+              "propagation_trace": [
+                "DEMO-SVC-101 leg 0 (DEMO-STN-01->DEMO-STN-02): seed_departure_delay=min(30.0, 240.0)=30.0m, seed_arrival_delay=30.0m (propagation factor and recovery not applied to seed leg).",
+                "DEMO-SVC-101 leg 1 (DEMO-STN-02->DEMO-STN-03): absorbable_dwell_slack=max(0, 5-2)=3.0m, next_departure_delay=min(240.0, max(0, 30.0*0.85-4.0-3.0))=18.5m, next_arrival_delay=18.5m (PROPAGATED).",
+                "DEMO-SVC-101 leg 2 (DEMO-STN-03->DEMO-STN-04): absorbable_dwell_slack=max(0, 8-2)=6.0m, next_departure_delay=min(240.0, max(0, 18.5*0.85-4.0-6.0))=5.72m, next_arrival_delay=5.72m (PROPAGATED).",
+                "Service DEMO-SVC-201 unaffected (1 leg(s)); cross-service propagation is not modelled.",
+                "Service DEMO-SVC-901 unaffected (1 leg(s)); cross-service propagation is not modelled."
+              ],
+              "parameters": {
+                "propagation_factor": 0.85,
+                "recovery_allowance_minutes": 4.0,
+                "hard_delay_cap_minutes": 240.0,
+                "min_dwell_minutes": 2
+              },
+              "note": "SCENARIO_ESTIMATE_NOT_STATISTICAL_CI"
+            },
+            "explanation": "FOGCAST propagated 30.0m seed fog delay on DEMO-SVC-101 from DEMO-STN-01 (factor=0.85, recovery=4.0m, cap=240.0m, min_dwell=2m) across 3 service leg(s); 4 station(s) affected.",
+            "warnings": [
+              "SERVICE_TIMELINE_FRESHNESS_STALE"
+            ],
+            "limitations": [
+              "Cross-service delay propagation is not modelled; only legs on the affected service sequence are propagated.",
+              "Delay windows are deterministic scenario estimates, not statistical confidence intervals."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "0e3fb9720127175ec66c004c2fb30254a22ab5c44a3e0c6fb4254506d41a5944",
+            "freshness_status": "STALE",
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T00:00:00Z",
+            "schema_version": "2.0.0",
+            "rule_id": "FOGCAST_CORRIDOR_PROPAGATION_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "0e3fb9720127175ec66c004c2fb30254a22ab5c44a3e0c6fb4254506d41a5944",
+              "freshness_status": "STALE",
+              "limitations": [
+                "Cross-service delay propagation is not modelled; only legs on the affected service sequence are propagated.",
+                "Delay windows are deterministic scenario estimates, not statistical confidence intervals."
+              ]
+            },
+            "attribution": {
+              "source_id": "demo-corridor-v1-services",
+              "source_timestamp": "2026-12-17T00:00:00Z",
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "FOGCAST_CORRIDOR_PROPAGATION_V2"
+            }
+          },
+          "fogbridge": {
+            "engine_name": "FOGBRIDGE",
+            "engine_version": "2.0.0",
+            "status": "OK",
+            "result": {
+              "from_service_id": "DEMO-SVC-101",
+              "to_service_id": "DEMO-SVC-201",
+              "transfer_station_id": "DEMO-STN-03",
+              "predicted_arrival_utc": "2026-12-17T07:23:30Z",
+              "connecting_departure_utc": "2026-12-17T07:40:00Z",
+              "remaining_transfer_minutes": 16.5,
+              "minimum_transfer_minutes": 15,
+              "buffer_after_minimum": 1.5,
+              "risk_band": "TIGHT",
+              "arithmetic_trace": "remaining_transfer_minutes = (2026-12-17T07:40:00Z - 2026-12-17T07:23:30Z) = 16.5m; buffer_after_minimum = 16.5m - 15.0m = 1.5m -> TIGHT",
+              "threshold_disclaimer": "Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees."
+            },
+            "explanation": "FOGBRIDGE connection DEMO-SVC-101 -> DEMO-SVC-201 at DEMO-STN-03: remaining_transfer_minutes = (2026-12-17T07:40:00Z - 2026-12-17T07:23:30Z) = 16.5m; buffer_after_minimum = 16.5m - 15.0m = 1.5m -> TIGHT. Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees.",
+            "warnings": [
+              "TRANSFER_INPUT_FRESHNESS_STALE"
+            ],
+            "limitations": [
+              "Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees.",
+              "Transfer evaluation relies on synthetic schedule windows and does not account for unmodelled platform changes."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "0e3fb9720127175ec66c004c2fb30254a22ab5c44a3e0c6fb4254506d41a5944",
+            "freshness_status": "STALE",
+            "source_id": "demo-corridor-v1-services",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "schema_version": "2.0.0",
+            "rule_id": "FOGBRIDGE_TRANSFER_RISK_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "0e3fb9720127175ec66c004c2fb30254a22ab5c44a3e0c6fb4254506d41a5944",
+              "freshness_status": "STALE",
+              "limitations": [
+                "Thresholds (SAFE >= 15m, TIGHT 0 to 14m, AT_RISK < 0m) are prototype policy only, not official railway transfer guarantees.",
+                "Transfer evaluation relies on synthetic schedule windows and does not account for unmodelled platform changes."
+              ]
+            },
+            "attribution": {
+              "source_id": "demo-corridor-v1-services",
+              "source_timestamp": "2026-12-17T03:00:00Z",
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "FOGBRIDGE_TRANSFER_RISK_V2"
+            }
+          },
+          "platformflow": {
+            "engine_name": "PLATFORMFLOW",
+            "engine_version": "2.0.0",
+            "status": "OK",
+            "result": {
+              "window_minutes": 15,
+              "field_units": {
+                "occupancy_baseline": "persons (starting occupancy count in zone at window start)",
+                "average_group_size": "persons_per_service_event (multiplier applied per counted arriving or departing service event)",
+                "arrivals_t": "service_arrival_events_in_window (unique service legs arriving at station within window)",
+                "departures_t": "service_departure_events_in_window (unique service legs departing station within window)",
+                "estimated_exits_per_window": "persons (estimated persons exiting zone during window)",
+                "configured_capacity": "persons (maximum configured zone capacity from versioned fixture)",
+                "window_minutes": "minutes (time-bucket duration, default 15)"
+              },
+              "zone_estimates": [
+                {
+                  "station_id": "DEMO-STN-01",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T05:30:00Z",
+                  "window_end_utc": "2026-12-17T05:45:00Z",
+                  "occupancy_baseline": 95,
+                  "average_group_size": 1.6,
+                  "estimated_exits_per_window": 25,
+                  "arrivals_t": 0,
+                  "departures_t": 1,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L0@2026-12-17T05:30:00Z"
+                  ],
+                  "raw_occupancy": 68.4,
+                  "estimated_occupancy": 68.4,
+                  "configured_capacity": 240,
+                  "pressure_ratio": 0.285,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-01",
+                  "zone_id": "ZONE-PF-1",
+                  "window_start_utc": "2026-12-17T05:30:00Z",
+                  "window_end_utc": "2026-12-17T05:45:00Z",
+                  "occupancy_baseline": 70,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 20,
+                  "arrivals_t": 0,
+                  "departures_t": 1,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L0@2026-12-17T05:30:00Z"
+                  ],
+                  "raw_occupancy": 48.5,
+                  "estimated_occupancy": 48.5,
+                  "configured_capacity": 180,
+                  "pressure_ratio": 0.2694,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-02",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T06:18:30Z",
+                  "window_end_utc": "2026-12-17T06:33:30Z",
+                  "occupancy_baseline": 85,
+                  "average_group_size": 1.8,
+                  "estimated_exits_per_window": 18,
+                  "arrivals_t": 1,
+                  "departures_t": 1,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L0@2026-12-17T06:25:00Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L1@2026-12-17T06:18:30Z"
+                  ],
+                  "raw_occupancy": 67.0,
+                  "estimated_occupancy": 67.0,
+                  "configured_capacity": 160,
+                  "pressure_ratio": 0.4188,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-02",
+                  "zone_id": "ZONE-HOLDING",
+                  "window_start_utc": "2026-12-17T06:18:30Z",
+                  "window_end_utc": "2026-12-17T06:33:30Z",
+                  "arrivals_t": 0,
+                  "departures_t": 0,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [],
+                  "estimated_occupancy": "UNKNOWN",
+                  "configured_capacity": 120,
+                  "pressure_ratio": null,
+                  "pressure_band": "UNKNOWN",
+                  "reason_code": "UNKNOWN_OR_INVALID_BASELINE_OCCUPANCY"
+                },
+                {
+                  "station_id": "DEMO-STN-02",
+                  "zone_id": "ZONE-PF-1",
+                  "window_start_utc": "2026-12-17T06:18:30Z",
+                  "window_end_utc": "2026-12-17T06:33:30Z",
+                  "occupancy_baseline": 75,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 15,
+                  "arrivals_t": 1,
+                  "departures_t": 1,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L0@2026-12-17T06:25:00Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L1@2026-12-17T06:18:30Z"
+                  ],
+                  "raw_occupancy": 60.0,
+                  "estimated_occupancy": 60.0,
+                  "configured_capacity": 140,
+                  "pressure_ratio": 0.4286,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-03",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T07:18:43.200000Z",
+                  "window_end_utc": "2026-12-17T07:33:43.200000Z",
+                  "occupancy_baseline": 185,
+                  "average_group_size": 1.7,
+                  "estimated_exits_per_window": 35,
+                  "arrivals_t": 1,
+                  "departures_t": 1,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L1@2026-12-17T07:23:30Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L2@2026-12-17T07:18:43.200000Z"
+                  ],
+                  "raw_occupancy": 150.0,
+                  "estimated_occupancy": 150.0,
+                  "configured_capacity": 320,
+                  "pressure_ratio": 0.4688,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-03",
+                  "zone_id": "ZONE-PF-1",
+                  "window_start_utc": "2026-12-17T07:18:43.200000Z",
+                  "window_end_utc": "2026-12-17T07:33:43.200000Z",
+                  "occupancy_baseline": 140,
+                  "average_group_size": 1.6,
+                  "estimated_exits_per_window": 28,
+                  "arrivals_t": 1,
+                  "departures_t": 1,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L1@2026-12-17T07:23:30Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L2@2026-12-17T07:18:43.200000Z"
+                  ],
+                  "raw_occupancy": 112.0,
+                  "estimated_occupancy": 112.0,
+                  "configured_capacity": 220,
+                  "pressure_ratio": 0.5091,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-03",
+                  "zone_id": "ZONE-PF-2",
+                  "window_start_utc": "2026-12-17T07:18:43.200000Z",
+                  "window_end_utc": "2026-12-17T07:33:43.200000Z",
+                  "occupancy_baseline": 110,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 22,
+                  "arrivals_t": 1,
+                  "departures_t": 1,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L1@2026-12-17T07:23:30Z"
+                  ],
+                  "counted_departure_events": [
+                    "DEPARTURE:DEMO-SVC-101#L2@2026-12-17T07:18:43.200000Z"
+                  ],
+                  "raw_occupancy": 88.0,
+                  "estimated_occupancy": 88.0,
+                  "configured_capacity": 220,
+                  "pressure_ratio": 0.4,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-03",
+                  "zone_id": "ZONE-WAITING-ANNEX",
+                  "window_start_utc": "2026-12-17T07:18:43.200000Z",
+                  "window_end_utc": "2026-12-17T07:33:43.200000Z",
+                  "arrivals_t": 0,
+                  "departures_t": 0,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [],
+                  "estimated_occupancy": "UNKNOWN",
+                  "configured_capacity": "UNKNOWN",
+                  "pressure_ratio": null,
+                  "pressure_band": "UNKNOWN",
+                  "reason_code": "UNKNOWN_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-04",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T08:20:43.200000Z",
+                  "window_end_utc": "2026-12-17T08:35:43.200000Z",
+                  "occupancy_baseline": 90,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 30,
+                  "arrivals_t": 2,
+                  "departures_t": 0,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L2@2026-12-17T08:20:43.200000Z",
+                    "ARRIVAL:DEMO-SVC-201#L0@2026-12-17T08:35:00Z"
+                  ],
+                  "counted_departure_events": [],
+                  "raw_occupancy": 63.0,
+                  "estimated_occupancy": 63.0,
+                  "configured_capacity": 200,
+                  "pressure_ratio": 0.315,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-04",
+                  "zone_id": "ZONE-PF-1",
+                  "window_start_utc": "2026-12-17T08:20:43.200000Z",
+                  "window_end_utc": "2026-12-17T08:35:43.200000Z",
+                  "occupancy_baseline": 65,
+                  "average_group_size": 1.5,
+                  "estimated_exits_per_window": 25,
+                  "arrivals_t": 2,
+                  "departures_t": 0,
+                  "counted_arrival_events": [
+                    "ARRIVAL:DEMO-SVC-101#L2@2026-12-17T08:20:43.200000Z",
+                    "ARRIVAL:DEMO-SVC-201#L0@2026-12-17T08:35:00Z"
+                  ],
+                  "counted_departure_events": [],
+                  "raw_occupancy": 43.0,
+                  "estimated_occupancy": 43.0,
+                  "configured_capacity": 160,
+                  "pressure_ratio": 0.2687,
+                  "pressure_band": "NORMAL",
+                  "reason_code": "EVALUATED_FROM_BASELINE_AND_CAPACITY"
+                },
+                {
+                  "station_id": "DEMO-STN-05",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T06:30:00Z",
+                  "window_end_utc": "2026-12-17T06:45:00Z",
+                  "arrivals_t": 0,
+                  "departures_t": 0,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [],
+                  "estimated_occupancy": "UNKNOWN",
+                  "configured_capacity": 80,
+                  "pressure_ratio": null,
+                  "pressure_band": "UNKNOWN",
+                  "reason_code": "MISSING_BASELINE_DATA"
+                },
+                {
+                  "station_id": "DEMO-STN-06",
+                  "zone_id": "ZONE-CONCOURSE",
+                  "window_start_utc": "2026-12-17T07:15:00Z",
+                  "window_end_utc": "2026-12-17T07:30:00Z",
+                  "arrivals_t": 0,
+                  "departures_t": 0,
+                  "counted_arrival_events": [],
+                  "counted_departure_events": [],
+                  "estimated_occupancy": "UNKNOWN",
+                  "configured_capacity": 80,
+                  "pressure_ratio": null,
+                  "pressure_band": "UNKNOWN",
+                  "reason_code": "MISSING_BASELINE_DATA"
+                }
+              ]
+            },
+            "explanation": "PLATFORMFLOW evaluated 13 zone(s) using 15-minute buckets (9 classified, 4 UNKNOWN). Formula: clamp(baseline + arrivals*group_size - departures*group_size - exits, 0, capacity).",
+            "warnings": [
+              "DEMO-STN-02:ZONE-HOLDING:UNKNOWN_OR_INVALID_BASELINE_OCCUPANCY",
+              "DEMO-STN-03:ZONE-WAITING-ANNEX:UNKNOWN_CAPACITY",
+              "DEMO-STN-05:ZONE-CONCOURSE:MISSING_BASELINE_DATA",
+              "DEMO-STN-06:ZONE-CONCOURSE:MISSING_BASELINE_DATA",
+              "ZONE_OR_FLOW_FRESHNESS_STALE"
+            ],
+            "limitations": [
+              "All occupancy and pressure figures are simulated time-bucket estimates, not live sensor/CCTV counts.",
+              "Zones with missing, UNKNOWN, or zero capacity or UNKNOWN baseline data return UNKNOWN without percentage fabrication."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "0e3fb9720127175ec66c004c2fb30254a22ab5c44a3e0c6fb4254506d41a5944",
+            "freshness_status": "STALE",
+            "source_id": "corridor:DEMO-FOG-CORRIDOR-1:zones",
+            "source_timestamp": null,
+            "schema_version": "2.0.0",
+            "rule_id": "PLATFORMFLOW_ZONE_PRESSURE_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "0e3fb9720127175ec66c004c2fb30254a22ab5c44a3e0c6fb4254506d41a5944",
+              "freshness_status": "STALE",
+              "limitations": [
+                "All occupancy and pressure figures are simulated time-bucket estimates, not live sensor/CCTV counts.",
+                "Zones with missing, UNKNOWN, or zero capacity or UNKNOWN baseline data return UNKNOWN without percentage fabrication."
+              ]
+            },
+            "attribution": {
+              "source_id": "corridor:DEMO-FOG-CORRIDOR-1:zones",
+              "source_timestamp": null,
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "PLATFORMFLOW_ZONE_PRESSURE_V2"
+            }
+          },
+          "journeyguard": {
+            "engine_name": "JOURNEYGUARD",
+            "engine_version": "2.0.0",
+            "status": "UNKNOWN",
+            "result": {
+              "station_id": "DEMO-STN-03",
+              "origin_node_id": "NODE-PF-1",
+              "destination_node_id": "NODE-PF-2",
+              "step_free_required": true,
+              "avoid_crowded_zones": true,
+              "route_status": "NO_KNOWN_STEP_FREE_ROUTE",
+              "reason_code": "DISCONNECTED_OR_FILTERED_GRAPH",
+              "total_walk_minutes": null,
+              "total_preference_cost": null,
+              "steps": [],
+              "excluded_unknown_edges": [
+                "EDGE-CON-LIFT-PF2",
+                "EDGE-CON-TOILET",
+                "EDGE-LIFT-PF2"
+              ],
+              "excluded_inaccessible_edges": [
+                "EDGE-CON-STAIRS-PF1",
+                "EDGE-CON-STAIRS-PF2",
+                "EDGE-STAIRS-PF1",
+                "EDGE-STAIRS-PF2"
+              ],
+              "excluded_unavailable_edges": [],
+              "penalty_note": "Crowd-pressure penalties are uncalibrated prototype preference weights, not measured walking minutes."
+            },
+            "explanation": "JOURNEYGUARD found no verified path from NODE-PF-1 to NODE-PF-2 at DEMO-STN-03 (step_free_required=True); excluded 3 UNKNOWN and 4 inaccessible edge(s).",
+            "warnings": [
+              "EXCLUDED_UNKNOWN_FACILITY_EDGES",
+              "GRAPH_OR_PRESSURE_FRESHNESS_STALE",
+              "NO_KNOWN_STEP_FREE_ROUTE"
+            ],
+            "limitations": [
+              "Crowd-pressure penalties are uncalibrated prototype preference weights, not measured walking minutes.",
+              "Facilities with UNKNOWN availability or staffing status must never be assumed operational or staffed."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "0e3fb9720127175ec66c004c2fb30254a22ab5c44a3e0c6fb4254506d41a5944",
+            "freshness_status": "STALE",
+            "source_id": "demo-corridor-v1-station-graphs",
+            "source_timestamp": "2026-12-17T03:00:00Z",
+            "schema_version": "2.0.0",
+            "rule_id": "JOURNEYGUARD_ACCESSIBLE_ROUTING_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "0e3fb9720127175ec66c004c2fb30254a22ab5c44a3e0c6fb4254506d41a5944",
+              "freshness_status": "STALE",
+              "limitations": [
+                "Crowd-pressure penalties are uncalibrated prototype preference weights, not measured walking minutes.",
+                "Facilities with UNKNOWN availability or staffing status must never be assumed operational or staffed."
+              ]
+            },
+            "attribution": {
+              "source_id": "demo-corridor-v1-station-graphs",
+              "source_timestamp": "2026-12-17T03:00:00Z",
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "JOURNEYGUARD_ACCESSIBLE_ROUTING_V2"
+            }
+          },
+          "alert_gate": {
+            "engine_name": "ALERT_GATE",
+            "engine_version": "2.0.0",
+            "status": "SUPPRESS",
+            "result": {
+              "decision": "SUPPRESS",
+              "notification_eligible": false,
+              "dispatch_status": "NOT_DISPATCHED_POLICY_ONLY",
+              "delivered": false,
+              "sns_transport_enabled": false,
+              "decision_table_version": "V2_6_PRIORITY_LOCKED",
+              "priority_evaluated": 2,
+              "reason_codes": [
+                "STALE_CRITICAL_TELEMETRY"
+              ],
+              "input_freshness_summary": {
+                "context_overall": "STALE",
+                "fogcast": "STALE",
+                "fogbridge": "STALE",
+                "platformflow": "STALE",
+                "journeyguard": "STALE"
+              },
+              "overall_freshness_status": "STALE",
+              "priority_4_flags": {
+                "material_risk": true,
+                "incomplete_context": true,
+                "triggered": true
+              },
+              "connection_notice": {
+                "included": false,
+                "risk_band": "TIGHT",
+                "remaining_transfer_minutes": 16.5,
+                "buffer_after_minimum": 1.5,
+                "summary": "Connection notice withheld by Alert Gate policy."
+              },
+              "route_guidance": {
+                "included": false,
+                "route_status": "NO_KNOWN_STEP_FREE_ROUTE",
+                "step_free_required": true,
+                "steps": [],
+                "excluded_unknown_edges": [
+                  "EDGE-CON-LIFT-PF2",
+                  "EDGE-CON-TOILET",
+                  "EDGE-LIFT-PF2"
+                ],
+                "note": "No route-navigation instruction included because route is unverified or notice was withheld."
+              },
+              "crowd_advisory": {
+                "included": false,
+                "pressure_status": "UNKNOWN",
+                "zone_bands": {
+                  "ZONE-CONCOURSE": "NORMAL",
+                  "ZONE-PF-1": "NORMAL",
+                  "ZONE-PF-2": "NORMAL",
+                  "ZONE-WAITING-ANNEX": "UNKNOWN"
+                },
+                "summary": "Station pressure is UNKNOWN; crowd-based advice is withheld."
+              }
+            },
+            "explanation": "Alert Gate matched Priority 2 -> SUPPRESS (notification_eligible=False, dispatch_status=NOT_DISPATCHED_POLICY_ONLY, freshness=STALE, risk_band=TIGHT, route_status=NO_KNOWN_STEP_FREE_ROUTE, reasons=STALE_CRITICAL_TELEMETRY).",
+            "warnings": [
+              "ALERT_GATE_INPUT_FRESHNESS_STALE",
+              "NO_VERIFIED_STEP_FREE_ROUTE",
+              "STATION_PRESSURE_CONTAINS_UNKNOWN"
+            ],
+            "limitations": [
+              "Alert Gate is a pure deterministic policy evaluator; eligibility never implies message delivery.",
+              "Notification transport remains separate (NOT_DISPATCHED_POLICY_ONLY).",
+              "Prototype policy thresholds and simulated inputs do not guarantee railway connections or facility availability."
+            ],
+            "generated_at": "2026-12-17T03:06:00Z",
+            "data_mode": "ESTIMATED_SIMULATION",
+            "dataset_version": "demo-corridor-v1",
+            "engine_bundle_version": "2.0.0",
+            "input_hash": "0e3fb9720127175ec66c004c2fb30254a22ab5c44a3e0c6fb4254506d41a5944",
+            "freshness_status": "STALE",
+            "source_id": "alert-gate:preview_stale_hold",
+            "source_timestamp": "2026-12-17T03:05:00Z",
+            "schema_version": "2.0.0",
+            "rule_id": "ALERT_GATE_ELIGIBILITY_POLICY_V2",
+            "provenance": {
+              "data_mode": "ESTIMATED_SIMULATION",
+              "dataset_version": "demo-corridor-v1",
+              "engine_bundle_version": "2.0.0",
+              "generated_at": "2026-12-17T03:06:00Z",
+              "input_hash": "0e3fb9720127175ec66c004c2fb30254a22ab5c44a3e0c6fb4254506d41a5944",
+              "freshness_status": "STALE",
+              "limitations": [
+                "Alert Gate is a pure deterministic policy evaluator; eligibility never implies message delivery.",
+                "Notification transport remains separate (NOT_DISPATCHED_POLICY_ONLY).",
+                "Prototype policy thresholds and simulated inputs do not guarantee railway connections or facility availability."
+              ]
+            },
+            "attribution": {
+              "source_id": "alert-gate:preview_stale_hold",
+              "source_timestamp": "2026-12-17T03:05:00Z",
+              "schema_version": "2.0.0",
+              "engine_version": "2.0.0",
+              "rule_id": "ALERT_GATE_ELIGIBILITY_POLICY_V2"
+            }
+          }
+        }
+      },
+      "evidence_refs": [
+        "datasets/demo-corridor-v1/services.json",
+        "datasets/demo-corridor-v1/stations.json",
+        "datasets/demo-corridor-v1/baseline_counts.json",
+        "datasets/demo-corridor-v1/station_graphs.json"
+      ]
+    }
+  ]
+}

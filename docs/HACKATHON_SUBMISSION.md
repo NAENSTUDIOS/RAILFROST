@@ -1,4 +1,4 @@
-# Hackathon Submission Dossier — RAILFROST v2.0
+# Hackathon Submission Dossier — RAILFROST
 
 ## Summary Pitch
 
@@ -10,7 +10,8 @@
 
 - **Pure-Python Intelligence Core (`2.0.0`):** `FOGCAST` -> `FOGBRIDGE` -> `PLATFORMFLOW` -> `JOURNEYGUARD` -> `Alert Gate` execute sequentially inside one pure-Python `3.12` orchestrator (`0` AWS SDK, network, filesystem, random, or wall-clock calls inside `engines/`).
 - **Event-Driven Serverless Pipeline (`ap-south-1`):** API Gateway HTTP API (`$default`, IP-scrubbed access logs, throttled) -> Command Lambda (`arm64`) -> EventBridge custom bus (`RetryPolicy` + `DeadLetterConfig`) -> SQS + shared DLQ (`ScenarioProcessingDlqPolicy`) -> Worker Lambda (`arm64` + AWS Lambda Powertools `3.42.1` batch/idempotency/metrics) -> Single-table On-Demand DynamoDB (7d TTL) + private TLS/versioned S3 (`demo-corridor-v1`) + CloudWatch (`RAILFROST-Operations-Dashboard`, 4 alarms, 7d retention).
-- **Fail-Closed Operator UI & Security:** React `18.3.1` + TypeScript `5.9.3` 3-mode SPA (`Split Live Demo`, `Passenger Mobile`, `Operations Command`) with in-memory Cognito `USER_SRP_AUTH` (`operator` group), 7 provenance fields (`data_mode`, `dataset_version`, `engine_bundle_version`, `generated_at`, `input_hash`, `freshness_status`, `limitations`), `27` PII key / `15` token rejection, and explicit `UNKNOWN` preservation.
+- **Fail-Closed Operator UI & Security:** React `18.3.1` + TypeScript `5.9.3` 3-mode SPA (`Split Live Demo`, `Passenger Mobile`, `Operations Command`) with one-time Cognito `CUSTOM_AUTH` access-code redemption for the designated `operator`, 7 provenance fields (`data_mode`, `dataset_version`, `engine_bundle_version`, `generated_at`, `input_hash`, `freshness_status`, `limitations`), `27` PII key / `15` token rejection, and explicit `UNKNOWN` preservation.
+- **Judge Evaluation Access:** Static `/judge` preview uses curated precomputed synthetic snapshots without authentication or API calls. The separate `/judge/workspace` proposal uses its own verified-email Cognito pool, owner-scoped records, transactional quotas, and the existing deterministic worker pipeline. Judge changes are local only and require Founder-approved deployment.
 
 ---
 

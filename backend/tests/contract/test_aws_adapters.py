@@ -443,15 +443,19 @@ class TestSamTemplateHardeningContract(unittest.TestCase):
         template_path = TESTS_DIR.parent.parent / "infrastructure" / "template.yaml"
         content = template_path.read_text(encoding="utf-8")
 
-        # 1. Dual isolated Cognito User Pools (Operator admin-only vs Passenger self-signup) & Authorizers
-        self.assertEqual(content.count("Type: AWS::Cognito::UserPool\n"), 2)
+        # 1. Isolated Operator, Passenger, and Judge User Pools & authorizers
+        self.assertEqual(content.count("Type: AWS::Cognito::UserPool\n"), 3)
         op_pool_block = self._extract_indented_block(content, r"^  OperatorUserPool:$")
         pax_pool_block = self._extract_indented_block(content, r"^  PassengerUserPool:$")
+        judge_pool_block = self._extract_indented_block(content, r"^  JudgeUserPool:$")
         self.assertIn("AllowAdminCreateUserOnly: true", op_pool_block)
         self.assertIn("AllowAdminCreateUserOnly: false", pax_pool_block)
+        self.assertIn("AllowAdminCreateUserOnly: false", judge_pool_block)
+        self.assertIn("AutoVerifiedAttributes:\n        - email", judge_pool_block)
         http_api_block = self._extract_indented_block(content, r"^  RailfrostHttpApi:$")
         self.assertEqual(http_api_block.count("OperatorJwtAuthorizer:"), 1)
         self.assertEqual(http_api_block.count("PassengerJwtAuthorizer:"), 1)
+        self.assertEqual(http_api_block.count("JudgeJwtAuthorizer:"), 1)
         self.assertNotIn("DefaultAuthorizer", http_api_block)
 
         op_auth_block = self._extract_indented_block(
@@ -459,6 +463,9 @@ class TestSamTemplateHardeningContract(unittest.TestCase):
         )
         pax_auth_block = self._extract_indented_block(
             http_api_block, r"^          PassengerJwtAuthorizer:$"
+        )
+        judge_auth_block = self._extract_indented_block(
+            http_api_block, r"^          JudgeJwtAuthorizer:$"
         )
         self.assertIn(
             "issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${OperatorUserPool}",
@@ -474,6 +481,11 @@ class TestSamTemplateHardeningContract(unittest.TestCase):
         self.assertIn("- !Ref PassengerUserPoolClient", pax_auth_block)
         self.assertNotIn("OperatorCommandClient", pax_auth_block)
         self.assertNotIn("OperatorUserPoolClient", pax_auth_block)
+        self.assertIn(
+            "issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${JudgeUserPool}",
+            judge_auth_block,
+        )
+        self.assertIn("- !Ref JudgeUserPoolClient", judge_auth_block)
 
         # Legacy OperatorUserPool & OperatorUserPoolClient remain declared (zero destructive removal)
         legacy_op_client = self._extract_indented_block(content, r"^  OperatorUserPoolClient:$")
@@ -521,6 +533,16 @@ class TestSamTemplateHardeningContract(unittest.TestCase):
                 cmd_block, rf"^        {pax_event}:$"
             )
             self.assertIn("Authorizer: PassengerJwtAuthorizer", px_block)
+        for judge_event in (
+            "CreateJudgeScenario",
+            "ListJudgeScenarios",
+            "GetJudgeScenario",
+            "GetJudgeScenarioResults",
+        ):
+            judge_route = self._extract_indented_block(
+                cmd_block, rf"^        {judge_event}:$"
+            )
+            self.assertIn("Authorizer: JudgeJwtAuthorizer", judge_route)
 
         # 3. CloudFormation-generated fixtures bucket (no fixed BucketName), security controls preserved
         bucket_block = self._extract_indented_block(content, r"^  RailfrostFixturesBucket:$")
@@ -566,10 +588,16 @@ class TestSamTemplateHardeningContract(unittest.TestCase):
         self.assertIn("Type: AWS::IAM::Policy", pax_pol_block)
         self.assertIn("- !Ref PassengerPostConfirmationRole", pax_pol_block)
         self.assertIn("Resource: !GetAtt PassengerUserPool.Arn", pax_pol_block)
+        judge_pol_block = self._extract_indented_block(
+            content, r"^  JudgePostConfirmationGroupPolicy:$"
+        )
+        self.assertIn("- !Ref JudgePostConfirmationRole", judge_pol_block)
+        self.assertIn("Resource: !GetAtt JudgeUserPool.Arn", judge_pol_block)
 
         # 2. Every Cognito trigger has exact AWS::Lambda::Permission scoped to cognito-idp.amazonaws.com & SourceArn
         for perm_name, fn_name, pool_name in (
             ("PassengerPostConfirmationPermission", "PassengerPostConfirmationFunction", "PassengerUserPool"),
+            ("JudgePostConfirmationPermission", "JudgePostConfirmationFunction", "JudgeUserPool"),
             ("OperatorDefineAuthPermission", "OperatorDefineAuthFunction", "OperatorUserPool"),
             ("OperatorCreateAuthPermission", "OperatorCreateAuthFunction", "OperatorUserPool"),
             ("OperatorVerifyAuthPermission", "OperatorVerifyAuthFunction", "OperatorUserPool"),
@@ -601,6 +629,7 @@ class TestSamTemplateHardeningContract(unittest.TestCase):
         self.assertIn("RAILFROST_OPERATOR_USERNAME: !Ref DesignatedOperatorUsername", cmd_block)
         self.assertIn("RAILFROST_OPERATOR_COMMAND_CLIENT_ID: !Ref OperatorCommandClient", cmd_block)
         self.assertIn("RAILFROST_PASSENGER_CLIENT_ID: !Ref PassengerUserPoolClient", cmd_block)
+        self.assertIn("RAILFROST_JUDGE_CLIENT_ID: !Ref JudgeUserPoolClient", cmd_block)
 
         for pol_name in ("ScenarioProcessingDlqPolicy", "ScenarioProcessingQueuePolicy"):
             q_pol = self._extract_indented_block(content, rf"^  {pol_name}:$")

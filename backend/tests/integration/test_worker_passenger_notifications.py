@@ -182,6 +182,38 @@ class TestWorkerPassengerNotifications(unittest.TestCase):
         sqs_rec = self.eb.to_sqs_records()[-1]
         return scn_id, sqs_rec
 
+    def _create_judge_scenario(self, judge_sub: str = "judge-sub-worker") -> tuple[str, dict]:
+        body = {
+            "corridor_id": "DEMO-FOG-CORRIDOR-1",
+            "occurred_at": "2026-12-17T03:05:00Z",
+            "disruption": {
+                "disruption_type": "DENSE_WINTER_FOG",
+                "severity": "HIGH",
+                "seed_delay_minutes": 45.0,
+                "origin_station_id": "DEMO-STN-01",
+                "affected_service_id": "DEMO-SVC-101",
+            },
+            "origin_node_id": "NODE-PF-1",
+            "destination_node_id": "NODE-PF-2",
+            "data_mode": "SIMULATED",
+        }
+        event = _jwt_event(
+            "POST",
+            "/v1/judge/scenarios",
+            claims={
+                "sub": judge_sub,
+                "aud": "judge-workspace-client",
+                "token_use": "id",
+                "cognito:groups": ["judge"],
+            },
+            body=body,
+        )
+        event["headers"]["Idempotency-Key"] = "judge-worker-idempotency"
+        response = command_handler(event, FakeLambdaContext(), runtime=self.cmd_runtime)
+        self.assertEqual(response["statusCode"], 202, response)
+        scenario_id = json.loads(response["body"])["scenario_id"]
+        return scenario_id, self.eb.to_sqs_records()[-1]
+
     def _run_with_decision_override(self, decision: str, notification_eligible: bool, extra_result: dict | None = None):
         def _fake_engines(*args, **kwargs):
             bundle = real_run_coupled_engines(*args, **kwargs)
@@ -459,6 +491,28 @@ class TestWorkerPassengerNotifications(unittest.TestCase):
         self.assertEqual(record["engines"]["platformflow"]["status"], "NOT_APPLICABLE")
         self.assertEqual(record["summary"]["alert_gate_decision"], "REVIEW_REQUIRED")
         self.assertEqual(self.sim_repo.list_passenger_notifications(passenger_sub="passenger-sub-a"), [])
+
+    def test_judge_worker_suppresses_passenger_notifications_and_releases_quota(self) -> None:
+        self._save_journey(passenger_sub="passenger-sub-untouched", journey_id="jrn-judge-test")
+        scenario_id, sqs_record = self._create_judge_scenario()
+        worker_handler(
+            {"Records": [sqs_record]},
+            FakeLambdaContext(),
+            runtime=self.worker_runtime,
+        )
+
+        scenario_meta = self.repo.get_scenario_record(scenario_id)
+        self.assertEqual(scenario_meta["state"], "COMPLETE")
+        self.assertFalse(scenario_meta["judge_active"])
+        quota = self.repo.get_judge_quota("judge-sub-worker", "2026-12-17")
+        self.assertEqual(quota["active_executions"], 0)
+        self.assertEqual(quota["scenarios_today"], 1)
+        notification_items = [
+            item
+            for item in self.ddb.items.values()
+            if item.get("entity_type", {}).get("S") == "PASSENGER_NOTIFICATION"
+        ]
+        self.assertEqual(notification_items, [])
 
 
 if __name__ == "__main__":

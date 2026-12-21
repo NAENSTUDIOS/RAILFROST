@@ -11,6 +11,10 @@ This ledger tracks every subsystem using strictly defined engineering status sta
 > [!IMPORTANT]
 > **Live Baseline vs. v3.1 Release Candidate Boundary:** Stage 1 (`railfrost-demo` V3 core stack) and Stage 2 (`railfrost-demo-delay-forecast` SageMaker `rf-delay-gbdt-v3.0.1` `InService`) are deployed in `ap-south-1` (`UPDATE_COMPLETE`, `75` resources), with live Cycle 1 smoke run `sim_5e17873ce6f140d9` (`COMPLETED`). **RAILFROST 3.1** upgrades (atomic `state_version` lifecycle/outbox, durable resume, `SIMULATION_CYCLE_DLQ` classification & recovery, `demo-corridor-v2` 5-engine provenance fix, light-first 5-workspace UI, and redacted `journey_access_code`) are **`IMPLEMENTED` & `LOCALLY TESTED` ONLY — NOT YET `DEPLOYED TO AWS`** pending separate deployment approval.
 
+> **Judge Workspace status (2026-12-20):** This early entry records the initial implementation, which routed Judge requests through shared Command resources. That design was superseded by the separate Judge stack described below; the shared-stack design is not the deployment target.
+
+> **Judge Workspace isolated architecture update (2026-12-21):** `infrastructure/judge-template.yaml` defines the separate `railfrost-judge-prod` stack with its own Cognito pool/client/group/PostConfirmation trigger, HTTP API/JWT authorizer, API and Worker Lambdas/roles, DynamoDB table, EventBridge bus, SQS queue and DLQ. The GitHub Actions OIDC workflow in `.github/workflows/deploy-judge.yml` is implemented as plan-first: its default run validates/builds/packages and creates an unexecuted change set; separate `production` environment approvals gate backend execution and frontend publication. GitHub requires the workflow file on the default branch before it can be manually dispatched; this feature-branch change must be merged through normal review first. OIDC provider/role, repository variables, and environment protection must also be configured before running it. Latest backend suite: 230 passed; frontend suite: 35 passed; frontend typecheck and Vite build passed. SAM validation/build remain unverified because SAM CLI is unavailable in this session. No workflow run, deployment, Amplify publication, or live verification has occurred. Stage 3 is `Completed — waived by founder; not technically audited`.
+
 ---
 
 ## Subsystem Readiness Matrix
@@ -27,6 +31,7 @@ This ledger tracks every subsystem using strictly defined engineering status sta
 | **Autonomous Simulation Controller, Outbox Dispatch & Durable Resume** | `events/simulation_controller.py`, `repositories/simulation_repo.py` | Yes | Yes | Yes *(7-class fault-injection + ordering)* | Partial *(3.1 outbox local)* | Partial *(Stage 2 live)* |
 | **SAM IaC (`ap-south-1`, `6×` SQS visibility, exact IAM/Bedrock ARNs)** | `infrastructure/template.yaml`, `infrastructure/parameters/` | Yes | Yes | Yes *(`sam validate --lint`, `sam build`)* | Yes *(`75` resources)* | Yes *(Stage 2 `UPDATE_COMPLETE`)* |
 | **5-Workspace Light-First React 18 SPA + Public Split Demo + DLQ Recovery** | `frontend/src/pages/`, `frontend/src/app/App.tsx`, `frontend/src/components/` | Yes | Yes | Yes *(`tsc --noEmit`, 26 Vitest, `vite build`)* | Partial *(v2 SPA on Amplify)* | No *(3.1 UI cutover pending)* |
+| **Judge Preview + Self-Service Judge Workspace** | `frontend/src/pages/JudgePreviewPage.tsx`, `JudgeWorkspacePage.tsx`, `backend/src/railfrost/judge/`, `infrastructure/judge-template.yaml` | Yes | Yes | Yes *(230 backend tests, 35 frontend tests, typecheck, Vite build; latest SAM validation pending)* | No | No |
 | **Live End-to-End v3 Evidence & Redaction** | `docs/evidence/README.md`, `aws-baseline/` | Yes | Yes *(v2 baseline saved)* | No *(v3 requires live update)* | N/A | Partial *(v2 `scn_432dc7cd7c664b26` reconciled)* |
 
 ---

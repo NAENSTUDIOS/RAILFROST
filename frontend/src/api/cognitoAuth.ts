@@ -40,6 +40,43 @@ export interface PassengerSession {
   authFlow: "ALLOW_USER_SRP_AUTH";
 }
 
+export interface JudgeSession {
+  idToken: string;
+  email: string;
+  sub: string;
+  groups: string[];
+  expiresAtEpoch: number;
+  authFlow: "ALLOW_USER_SRP_AUTH";
+}
+
+export interface JudgeScenarioSummary {
+  scenario_id: string;
+  occurred_at: string;
+  state: string;
+  freshness_status: string;
+  updated_at: string;
+}
+
+export interface JudgeScenarioListResponse {
+  scenarios: JudgeScenarioSummary[];
+  quota: {
+    scenarios_today: number;
+    scenarios_remaining_today: number;
+    active_executions: number;
+    max_concurrent_executions: number;
+  };
+}
+
+export interface JudgeScenarioResponse {
+  scenario_id: string;
+  state: string;
+  bundle?: {
+    summary: Record<string, unknown>;
+    engines: Record<string, unknown>;
+  } | null;
+  [key: string]: unknown;
+}
+
 export type SignInResult =
   | { kind: "AUTHENTICATED"; session: OperatorSession }
   | { kind: "NEW_PASSWORD_REQUIRED"; message: string };
@@ -62,6 +99,22 @@ export function readPassengerCognitoConfigFromEnv(): CognitoClientConfig {
   return {
     userPoolId: (import.meta.env.VITE_RAILFROST_PAX_USER_POOL_ID ?? "").trim(),
     clientId: (import.meta.env.VITE_RAILFROST_PAX_CLIENT_ID ?? "").trim(),
+    region: (import.meta.env.VITE_RAILFROST_AWS_REGION ?? "ap-south-1").trim() || "ap-south-1",
+  };
+}
+
+export function readJudgeCognitoConfigFromEnv(): CognitoClientConfig {
+  return {
+    userPoolId: (
+      import.meta.env.VITE_JUDGE_USER_POOL_ID ??
+      import.meta.env.VITE_RAILFROST_JUDGE_COGNITO_USER_POOL_ID ??
+      ""
+    ).trim(),
+    clientId: (
+      import.meta.env.VITE_JUDGE_CLIENT_ID ??
+      import.meta.env.VITE_RAILFROST_JUDGE_COGNITO_CLIENT_ID ??
+      ""
+    ).trim(),
     region: (import.meta.env.VITE_RAILFROST_AWS_REGION ?? "ap-south-1").trim() || "ap-south-1",
   };
 }
@@ -189,6 +242,25 @@ export function sessionFromPassengerIdToken(idToken: string, emailFallback = "")
     groups,
     hasPassengerRole: groups.includes("passenger"),
     expiresAtEpoch: exp,
+    authFlow: "ALLOW_USER_SRP_AUTH",
+  };
+}
+
+export function sessionFromJudgeIdToken(idToken: string, emailFallback = ""): JudgeSession {
+  const claims = parseJwtClaims(idToken);
+  if (!claims || typeof claims.sub !== "string" || !claims.sub.trim()) {
+    throw new Error("Judge ID token is missing required subject claim.");
+  }
+  const groups = parseCognitoGroups(claims["cognito:groups"]);
+  if (!groups.includes("judge")) {
+    throw new Error("This Cognito identity is not assigned to the judge group.");
+  }
+  return {
+    idToken,
+    email: typeof claims.email === "string" ? claims.email : emailFallback,
+    sub: claims.sub.trim(),
+    groups,
+    expiresAtEpoch: typeof claims.exp === "number" ? claims.exp : 0,
     authFlow: "ALLOW_USER_SRP_AUTH",
   };
 }
@@ -394,6 +466,174 @@ export class CognitoOperatorAuthClient {
     }
   }
 }
+
+export class CognitoJudgeAuthClient {
+    private readonly config: CognitoClientConfig;
+    private readonly apiBaseUrl: string;
+    private auth: CognitoAuth | null = null;
+
+    constructor(
+      config: CognitoClientConfig = readJudgeCognitoConfigFromEnv(),
+      apiBaseUrl = (
+        import.meta.env.VITE_JUDGE_API_URL ??
+        import.meta.env.VITE_RAILFROST_JUDGE_API_BASE_URL ??
+        ""
+      ).trim()
+    ) {
+      this.config = config;
+      this.apiBaseUrl = apiBaseUrl.replace(/\/+$/, "");
+    }
+
+    public isConfigured(): boolean {
+      return this.config.userPoolId.trim().length > 0 && this.config.clientId.trim().length > 0;
+    }
+
+    public isApiConfigured(): boolean {
+      return this.apiBaseUrl.length > 0;
+    }
+
+    private getOrCreateAuth(): CognitoAuth {
+      if (!this.auth) {
+        this.auth = createCognitoAuth({
+          userPoolId: this.config.userPoolId,
+          clientId: this.config.clientId,
+          region: this.config.region,
+          tokenStorage: inMemoryStorageAdapter,
+        });
+      }
+      return this.auth;
+    }
+
+    public async signUp(email: string, password: string): Promise<void> {
+      if (!this.isConfigured()) {
+        throw new Error("Judge Cognito is not configured.");
+      }
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail || !password) {
+        throw new Error("Email address and password are required for judge registration.");
+      }
+      await this.getOrCreateAuth().signUp({
+        username: cleanEmail,
+        password,
+        options: { userAttributes: { email: cleanEmail } },
+      });
+    }
+
+    public async confirmSignUp(email: string, confirmationCode: string): Promise<void> {
+      if (!this.isConfigured()) {
+        throw new Error("Judge Cognito is not configured.");
+      }
+      const cleanEmail = email.trim().toLowerCase();
+      const cleanCode = confirmationCode.trim();
+      if (!cleanEmail || !cleanCode) {
+        throw new Error("Email address and verification code are required.");
+      }
+      await this.getOrCreateAuth().confirmSignUp({
+        username: cleanEmail,
+        confirmationCode: cleanCode,
+      });
+    }
+
+    public async resendCode(email: string): Promise<void> {
+      if (!this.isConfigured()) {
+        throw new Error("Judge Cognito is not configured.");
+      }
+      await this.getOrCreateAuth().resendSignUpCode({
+        username: email.trim().toLowerCase(),
+      });
+    }
+
+    public async signIn(email: string, password: string): Promise<JudgeSession> {
+      if (!this.isConfigured()) {
+        throw new Error("Judge Cognito is not configured.");
+      }
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail || !password) {
+        throw new Error("Judge email and password are required.");
+      }
+      const auth = this.getOrCreateAuth();
+      const output = await auth.signIn({
+        username: cleanEmail,
+        password,
+        options: { authFlowType: "USER_SRP_AUTH" },
+      });
+      if (!output.isSignedIn && output.nextStep.signInStep !== "DONE") {
+        throw new Error(`Judge sign-in incomplete: ${output.nextStep.signInStep}`);
+      }
+      const session = await auth.fetchAuthSession();
+      const idToken = session.tokens?.idToken?.toString();
+      if (!idToken) {
+        throw new Error("Cognito did not return a Judge ID token.");
+      }
+      return sessionFromJudgeIdToken(idToken, cleanEmail);
+    }
+
+    public signOut(): void {
+      if (this.auth) {
+        void this.auth.signOut().catch(() => undefined);
+      }
+    }
+
+    public async listScenarios(session: JudgeSession): Promise<JudgeScenarioListResponse> {
+      return this.request<JudgeScenarioListResponse>("/v1/judge/scenarios", session.idToken);
+    }
+
+    public async getScenario(
+      scenarioId: string,
+      session: JudgeSession
+    ): Promise<JudgeScenarioResponse> {
+      return this.request<JudgeScenarioResponse>(
+        `/v1/judge/scenarios/${encodeURIComponent(scenarioId)}/results`,
+        session.idToken
+      );
+    }
+
+    public async createScenario(
+      scenario: Record<string, unknown>,
+      session: JudgeSession
+    ): Promise<JudgeScenarioResponse> {
+      if (!globalThis.crypto?.randomUUID) {
+        throw new Error("This browser cannot create a secure scenario idempotency key.");
+      }
+      return this.request<JudgeScenarioResponse>(
+        "/v1/judge/scenarios",
+        session.idToken,
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": globalThis.crypto.randomUUID() },
+          body: JSON.stringify(scenario),
+        }
+      );
+    }
+
+    private async request<T>(
+      path: string,
+      idToken: string,
+      options: RequestInit = {}
+    ): Promise<T> {
+      if (!this.isApiConfigured()) {
+        throw new Error("Judge API is not configured.");
+      }
+      const response = await fetch(`${this.apiBaseUrl}${path}`, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+          ...options.headers,
+        },
+      });
+      const payload = (await response.json()) as Record<string, unknown>;
+      if (!response.ok) {
+        const error = payload.error;
+        const message =
+          typeof error === "object" && error !== null && "message" in error
+            ? String((error as { message: unknown }).message)
+            : `Judge API request failed with HTTP ${response.status}.`;
+        throw new Error(message);
+      }
+      return payload as T;
+    }
+  }
 
 export class CognitoPassengerAuthClient {
   private readonly config: CognitoClientConfig;

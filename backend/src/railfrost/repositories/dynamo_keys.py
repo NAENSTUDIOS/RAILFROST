@@ -204,6 +204,53 @@ def passenger_notification_key(passenger_sub: str, dedupe_digest: str) -> dict[s
     clean_digest = validate_opaque_id(dedupe_digest, "dedupe_digest")
     return {"PK": base["PK"], "SK": f"NOTIFICATION#{clean_digest}"}
 
+
+def judge_partition_key(judge_sub: str) -> dict[str, str]:
+    """Return a judge-owned partition key derived only from a validated Cognito subject."""
+    clean_sub = validate_opaque_id(judge_sub, "judge_sub")
+    return {"PK": f"JUDGE#{clean_sub}"}
+
+
+def judge_scenario_index_key(
+    judge_sub: str, occurred_at: str, scenario_id: str
+) -> dict[str, str]:
+    """Return a judge-scoped chronological history item key."""
+    base = judge_partition_key(judge_sub)
+    clean_ts = normalize_utc_iso8601(occurred_at)
+    clean_id = validate_opaque_id(scenario_id, "scenario_id")
+    return {"PK": base["PK"], "SK": f"SCENARIO#{clean_ts}#{clean_id}"}
+
+
+def judge_api_idempotency_key(judge_sub: str, client_key: str) -> dict[str, str]:
+    """Return an idempotency key scoped to one judge identity."""
+    base = judge_partition_key(judge_sub)
+    clean_key = validate_opaque_id(client_key, "Idempotency-Key")
+    return {"PK": base["PK"], "SK": f"IDEMPOTENCY#{clean_key}"}
+
+
+def judge_daily_quota_key(judge_sub: str, utc_date: str) -> dict[str, str]:
+    """Return a judge-scoped daily quota item key."""
+    base = judge_partition_key(judge_sub)
+    clean_date = utc_date.strip() if isinstance(utc_date, str) else ""
+    if len(clean_date) != 10 or clean_date[4] != "-" or clean_date[7] != "-":
+        raise ContractValidationError("INVALID_QUOTA_DATE", "utc_date must be YYYY-MM-DD.")
+    return {"PK": base["PK"], "SK": f"QUOTA#DAILY#{clean_date}"}
+
+
+def judge_active_quota_key(judge_sub: str) -> dict[str, str]:
+    """Return the judge-scoped active execution counter key."""
+    base = judge_partition_key(judge_sub)
+    return {"PK": base["PK"], "SK": "QUOTA#ACTIVE"}
+
+
+def global_judge_daily_quota_key(utc_date: str) -> dict[str, str]:
+    """Return the global daily judge execution quota key."""
+    clean_date = utc_date.strip() if isinstance(utc_date, str) else ""
+    if len(clean_date) != 10 or clean_date[4] != "-" or clean_date[7] != "-":
+        raise ContractValidationError("INVALID_QUOTA_DATE", "utc_date must be YYYY-MM-DD.")
+    return {"PK": "JUDGE#GLOBAL", "SK": f"QUOTA#DAILY#{clean_date}"}
+
+
 def passenger_journey_index_key() -> dict[str, str]:
     """Return server-side index item key readable by Worker via GetItem."""
     return {"PK": "PASSENGER_JOURNEY_INDEX", "SK": "ACTIVE"}
